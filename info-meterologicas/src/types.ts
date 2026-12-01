@@ -123,6 +123,16 @@ export interface ForecastResult {
     daily: DailyForecastData[];
 }
 
+/** Alerta meteorológico oficial (órgãos de meteorologia, via OpenWeatherMap One Call). */
+export interface OfficialAlert {
+    sender: string;
+    event: string;
+    /** Início e fim (Unix, segundos). */
+    start: number;
+    end: number;
+    description: string;
+}
+
 /** Foto de fundo (Unsplash) com os dados exigidos para atribuição. */
 export interface BackgroundImage {
     url: string;

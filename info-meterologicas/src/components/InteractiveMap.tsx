@@ -10,24 +10,26 @@ import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 
+import { useI18n } from '../i18n/useI18n';
+import type { MessageKey } from '../i18n/translate';
 import MapController from './MapController';
 
 type MapLayerId = 'none' | 'temp' | 'precipitation' | 'pressure' | 'wind';
 
 interface MapLayer {
     id: MapLayerId;
-    label: string;
+    label: MessageKey;
     /** Código da camada de tiles da OpenWeatherMap. */
     code?: string;
     icon: IconType;
 }
 
 const LAYERS: MapLayer[] = [
-    { id: 'none', label: 'Mapa', icon: BsMap },
-    { id: 'temp', label: 'Temperatura', code: 'temp_new', icon: BsThermometerHalf },
-    { id: 'precipitation', label: 'Chuva', code: 'precipitation_new', icon: BsCloudRain },
-    { id: 'pressure', label: 'Pressão', code: 'pressure_new', icon: BsSpeedometer2 },
-    { id: 'wind', label: 'Vento', code: 'wind_new', icon: BsWind },
+    { id: 'none', label: 'map.layer.none', icon: BsMap },
+    { id: 'temp', label: 'map.layer.temp', code: 'temp_new', icon: BsThermometerHalf },
+    { id: 'precipitation', label: 'map.layer.precipitation', code: 'precipitation_new', icon: BsCloudRain },
+    { id: 'pressure', label: 'map.layer.pressure', code: 'pressure_new', icon: BsSpeedometer2 },
+    { id: 'wind', label: 'map.layer.wind', code: 'wind_new', icon: BsWind },
 ];
 
 // Ícone do marcador empacotado pelo Vite. Substitui o antigo remendo que apagava
@@ -51,15 +53,16 @@ interface InteractiveMapProps {
 
 /** Mapa do local com camadas meteorológicas da OpenWeatherMap. */
 const InteractiveMap: React.FC<InteractiveMapProps> = ({ lat, lon, name }) => {
+    const { t } = useI18n();
     const [layerId, setLayerId] = useState<MapLayerId>('none');
     const layer = LAYERS.find((item) => item.id === layerId);
 
     return (
         <section className="panel map" aria-labelledby="map-title">
             <div className="map__header">
-                <h2 id="map-title" className="panel__title">Mapa interativo</h2>
+                <h2 id="map-title" className="panel__title">{t('map.title')}</h2>
 
-                <div className="segmented" role="radiogroup" aria-label="Camada do mapa">
+                <div className="segmented" role="radiogroup" aria-label={t('map.layers')}>
                     {LAYERS.map((item) => (
                         <label key={item.id} className="segmented__option">
                             <input
@@ -70,7 +73,7 @@ const InteractiveMap: React.FC<InteractiveMapProps> = ({ lat, lon, name }) => {
                                 onChange={() => setLayerId(item.id)}
                             />
                             <span>
-                                <item.icon aria-hidden="true" /> {item.label}
+                                <item.icon aria-hidden="true" /> {t(item.label)}
                             </span>
                         </label>
                     ))}
@@ -97,7 +100,7 @@ const InteractiveMap: React.FC<InteractiveMapProps> = ({ lat, lon, name }) => {
                     )}
 
                     <Marker position={[lat, lon]} icon={markerPin}>
-                        <Popup>{name || 'Local pesquisado'}</Popup>
+                        <Popup>{name || t('map.defaultPopup')}</Popup>
                     </Marker>
                 </MapContainer>
             </div>

@@ -1,4 +1,11 @@
-import { buildDailyForecast, buildHourlyForecast, fetchCurrentWeather, fetchForecastData, fetchPlaceName } from './weatherApi';
+import {
+    buildDailyForecast,
+    buildHourlyForecast,
+    fetchAlerts,
+    fetchCurrentWeather,
+    fetchForecastData,
+    fetchPlaceName,
+} from './weatherApi';
 import type { ForecastItem } from '../types';
 
 const mockFetch = jest.fn();
@@ -122,5 +129,32 @@ describe('fetchPlaceName', () => {
         await expect(fetchPlaceName(1, 2)).resolves.toBeNull();
         mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
         await expect(fetchPlaceName(1, 2)).resolves.toBeNull();
+    });
+});
+
+describe('idioma e alertas', () => {
+    it('envia o idioma das descrições ao proxy (padrão: português)', async () => {
+        mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ main: {}, weather: [{}], coord: { lat: 0, lon: 0 } }) });
+        await fetchCurrentWeather({ city: 'Recife' });
+        await fetchCurrentWeather({ city: 'Recife' }, { language: 'en' });
+        await fetchCurrentWeather({ city: 'Recife' }, { language: 'es' });
+
+        const langs = mockFetch.mock.calls.map((call) => new URL(call[0] as string, 'http://localhost').searchParams.get('lang'));
+        expect(langs).toEqual(['pt_br', 'en', 'es']);
+    });
+
+    it('fetchAlerts: valida o formato e limita a 5', async () => {
+        const alerts = Array.from({ length: 8 }, (_, i) => ({ event: `E${i}`, start: 1, end: 2, sender: 'INMET', description: 'd' }));
+        mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ alerts: [{ lixo: true }, ...alerts] }) });
+        const result = await fetchAlerts(-3.5, -40.4);
+        expect(result).toHaveLength(5);
+        expect(result[0]).toEqual({ sender: 'INMET', event: 'E0', start: 1, end: 2, description: 'd' });
+    });
+
+    it('fetchAlerts: qualquer falha vira lista vazia (alertas são complementares)', async () => {
+        mockFetch.mockRejectedValue(new Error('rede'));
+        await expect(fetchAlerts(1, 2)).resolves.toEqual([]);
+        mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+        await expect(fetchAlerts(1, 2)).resolves.toEqual([]);
     });
 });

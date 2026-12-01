@@ -7,15 +7,18 @@ import type {
     HistoryEntry,
     HourlyForecastData,
     LocationQuery,
+    OfficialAlert,
     WeatherData,
 } from '../types';
 import { DEFAULT_CITY } from '../constants/cities';
+import { DEFAULT_LANGUAGE, isLanguage, translate, type Language } from '../i18n/translate';
 import { ApiError, isAbortError } from '../services/http';
 import { LocationError } from '../services/geolocation';
 import { resolveUserLocation, type WeatherSource } from '../services/locationResolver';
 import { fetchWeatherBundle } from '../services/weatherService';
 import { noticeForFailure, noticeForSource, type LocationNotice } from '../utils/locationNotice';
 import { validateSearchQuery } from '../utils/search';
+import { isUnits, type Units } from '../utils/units';
 
 export type ThemeSetting = 'automatico' | 'manha' | 'tarde' | 'noite';
 export const THEME_SETTINGS: readonly ThemeSetting[] = ['automatico', 'manha', 'tarde', 'noite'];
@@ -30,6 +33,8 @@ interface WeatherState {
     hourlyForecast: HourlyForecastData[];
     dailyForecast: DailyForecastData[];
     airQuality: AirQualityData | null;
+    /** Alertas oficiais do local (vazio quando não há ou o recurso não está habilitado). */
+    alerts: OfficialAlert[];
     backgroundImage: BackgroundImage | null;
     /** Quando os dados foram obtidos (ms desde a época Unix). */
     lastUpdated: number | null;
@@ -47,6 +52,8 @@ interface WeatherState {
 
     /* Preferências e histórico */
     theme: ThemeSetting;
+    language: Language;
+    units: Units;
     isAutoUpdateEnabled: boolean;
     searchHistory: HistoryEntry[];
     /** Última posição obtida pelo GPS, arredondada (~1 km). Serve de reserva quando o GPS falha. */
@@ -54,6 +61,9 @@ interface WeatherState {
 
     /* Ações simples */
     setTheme: (theme: ThemeSetting) => void;
+    /** Troca o idioma e recarrega o clima (as descrições vêm da API no idioma escolhido). */
+    setLanguage: (language: Language) => void;
+    setUnits: (units: Units) => void;
     toggleAutoUpdate: (enabled: boolean) => void;
     addToHistory: (entry: HistoryEntry) => void;
     removeFromHistory: (entry: HistoryEntry) => void;
@@ -85,8 +95,12 @@ let activeRequest: AbortController | null = null;
 let locateRun = 0;
 let locateAbort: AbortController | null = null;
 
-const GENERIC_ERROR = 'Ocorreu um erro inesperado. Tente novamente.';
-const errorMessage = (error: unknown): string => (error instanceof ApiError ? error.message : GENERIC_ERROR);
+/** Mensagem de erro no idioma atual (erros HTTP inesperados mantêm o texto com o código). */
+const errorMessage = (error: unknown, language: Language): string => {
+    if (!(error instanceof ApiError)) return translate(language, 'error.unexpected');
+    if (error.kind === 'bad_response' && error.status !== undefined) return error.message;
+    return translate(language, `error.${error.kind}`);
+};
 
 /* ------------------------------------------------------------------ */
 /* Histórico                                                           */
@@ -110,6 +124,8 @@ const roundForStorage = (value: number): number => Math.round(value * 100) / 100
 type PersistedState = Pick<
     WeatherState,
     | 'theme'
+    | 'language'
+    | 'units'
     | 'isAutoUpdateEnabled'
     | 'searchHistory'
     | 'lastLocation'
@@ -166,6 +182,8 @@ const sanitizePersisted = (raw: unknown): Partial<PersistedState> => {
     const result: Partial<PersistedState> = {};
 
     if (isThemeSetting(raw.theme)) result.theme = raw.theme;
+    if (isLanguage(raw.language)) result.language = raw.language;
+    if (isUnits(raw.units)) result.units = raw.units;
     if (typeof raw.isAutoUpdateEnabled === 'boolean') result.isAutoUpdateEnabled = raw.isAutoUpdateEnabled;
     if ('searchHistory' in raw) result.searchHistory = sanitizeHistory(raw.searchHistory);
     if (isRecord(raw.lastLocation) && isNumber(raw.lastLocation.lat) && isNumber(raw.lastLocation.lon)) {
@@ -207,6 +225,7 @@ export const useWeatherStore = create<WeatherState>()(
             hourlyForecast: [],
             dailyForecast: [],
             airQuality: null,
+            alerts: [],
             backgroundImage: null,
             lastUpdated: null,
             forecastAvailable: true,
@@ -218,11 +237,20 @@ export const useWeatherStore = create<WeatherState>()(
             locationNotice: null,
 
             theme: 'automatico',
+            language: DEFAULT_LANGUAGE,
+            units: 'metric',
             isAutoUpdateEnabled: true,
             searchHistory: [],
             lastLocation: null,
 
             setTheme: (theme) => set({ theme }),
+            setLanguage: (language) => {
+                if (language === get().language) return;
+                set({ language });
+                // Descrições do clima (nublado, chuva…) vêm da API: busca de novo no novo idioma.
+                void get().refresh();
+            },
+            setUnits: (units) => set({ units }),
             toggleAutoUpdate: (enabled) => set({ isAutoUpdateEnabled: enabled }),
             addToHistory: (entry) => set((state) => ({ searchHistory: pushHistory(state.searchHistory, entry) })),
             removeFromHistory: (entry) =>
@@ -238,7 +266,7 @@ export const useWeatherStore = create<WeatherState>()(
                 set({ loading: true, error: null });
 
                 try {
-                    const bundle = await fetchWeatherBundle(query, { signal: controller.signal });
+                    const bundle = await fetchWeatherBundle(query, { signal: controller.signal, language: get().language });
                     // Defesa extra: uma resposta de requisição já cancelada nunca pode sobrescrever a mais nova.
                     if (controller.signal.aborted) return false;
                     const previous = get();
@@ -249,6 +277,7 @@ export const useWeatherStore = create<WeatherState>()(
                         hourlyForecast: bundle.hourly,
                         dailyForecast: bundle.daily,
                         airQuality: bundle.airQuality,
+                        alerts: bundle.alerts,
                         // Mantém a foto anterior se a busca da nova falhou e a cidade é a mesma.
                         backgroundImage:
                             bundle.image ?? (previous.weatherData?.name === weather.name ? previous.backgroundImage : null),
@@ -279,7 +308,7 @@ export const useWeatherStore = create<WeatherState>()(
                 } catch (error) {
                     // Cancelada por uma busca mais nova: ela cuida do estado.
                     if (isAbortError(error)) return false;
-                    set({ loading: false, error: errorMessage(error) });
+                    set({ loading: false, error: errorMessage(error, get().language) });
                     return false;
                 } finally {
                     if (activeRequest === controller) activeRequest = null;
@@ -287,7 +316,7 @@ export const useWeatherStore = create<WeatherState>()(
             },
 
             searchCity: async (raw) => {
-                const validation = validateSearchQuery(raw);
+                const validation = validateSearchQuery(raw, get().language);
                 if (!validation.ok) return { ok: false, message: validation.message };
 
                 // Uma escolha do usuário vale mais que qualquer localização automática pendente.
@@ -341,14 +370,14 @@ export const useWeatherStore = create<WeatherState>()(
                     }
 
                     if (ok) {
-                        set({ locationNotice: noticeForSource(source, reason, get().weatherData?.name ?? DEFAULT_CITY) });
+                        set({ locationNotice: noticeForSource(source, reason, get().weatherData?.name ?? DEFAULT_CITY, get().language) });
                     }
                 } catch (error) {
                     if (!isCurrent()) return;
                     if (error instanceof LocationError) {
-                        if (error.code !== 'aborted') set({ locationNotice: noticeForFailure(error.code) });
+                        if (error.code !== 'aborted') set({ locationNotice: noticeForFailure(error.code, get().language) });
                     } else {
-                        set({ error: errorMessage(error) });
+                        set({ error: errorMessage(error, get().language) });
                     }
                 } finally {
                     if (isCurrent()) {
@@ -377,6 +406,7 @@ export const useWeatherStore = create<WeatherState>()(
                         hourlyForecast: [],
                         dailyForecast: [],
                         airQuality: null,
+                        alerts: [],
                         backgroundImage: null,
                         source: null,
                     });
@@ -393,6 +423,8 @@ export const useWeatherStore = create<WeatherState>()(
             storage: createJSONStorage(() => localStorage),
             partialize: (state): PersistedState => ({
                 theme: state.theme,
+                language: state.language,
+                units: state.units,
                 isAutoUpdateEnabled: state.isAutoUpdateEnabled,
                 searchHistory: state.searchHistory,
                 lastLocation: state.lastLocation,

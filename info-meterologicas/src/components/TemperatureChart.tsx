@@ -13,6 +13,7 @@ import {
     Tooltip,
 } from 'chart.js';
 import type { ChartData, ChartOptions } from 'chart.js';
+import { useI18n } from '../i18n/useI18n';
 import type { HourlyForecastData } from '../types';
 import { formatCityTime, type PartOfDay } from '../utils/time';
 
@@ -51,16 +52,17 @@ const prefersReducedMotion = (): boolean =>
 
 /** Temperatura (linha) e chance de chuva (barras) das próximas 24 horas. */
 const TemperatureChart: React.FC<TemperatureChartProps> = ({ data, timezone, visualTheme }) => {
+    const { t, locale, temp, tempUnit } = useI18n();
     const accent = ACCENTS[visualTheme];
 
     const chartData = useMemo<ChartData<'bar' | 'line'>>(
         () => ({
-            labels: data.map((item) => formatCityTime(item.dt, timezone)),
+            labels: data.map((item) => formatCityTime(item.dt, timezone, locale)),
             datasets: [
                 {
                     type: 'line',
-                    label: 'Temperatura (°C)',
-                    data: data.map((item) => item.temp),
+                    label: t('chart.temperature', { unit: tempUnit }),
+                    data: data.map((item) => temp(item.temp)),
                     yAxisID: 'y',
                     borderColor: accent,
                     borderWidth: 2.5,
@@ -83,7 +85,7 @@ const TemperatureChart: React.FC<TemperatureChartProps> = ({ data, timezone, vis
                 },
                 {
                     type: 'bar',
-                    label: 'Chance de chuva (%)',
+                    label: t('chart.rain'),
                     data: data.map((item) => item.pop),
                     yAxisID: 'y1',
                     backgroundColor: RAIN,
@@ -93,7 +95,7 @@ const TemperatureChart: React.FC<TemperatureChartProps> = ({ data, timezone, vis
                 },
             ],
         }),
-        [data, timezone, accent],
+        [data, timezone, accent, locale, t, temp, tempUnit],
     );
 
     const options = useMemo<ChartOptions<'bar' | 'line'>>(
@@ -114,8 +116,8 @@ const TemperatureChart: React.FC<TemperatureChartProps> = ({ data, timezone, vis
                     callbacks: {
                         label: (item) =>
                             item.datasetIndex === 0
-                                ? ` Temperatura: ${Math.round(Number(item.raw))}°C`
-                                : ` Chance de chuva: ${item.raw}%`,
+                                ? t('chart.tooltipTemp', { value: Math.round(Number(item.raw)), unit: tempUnit })
+                                : t('chart.tooltipRain', { value: Number(item.raw) }),
                     },
                 },
             },
@@ -134,24 +136,24 @@ const TemperatureChart: React.FC<TemperatureChartProps> = ({ data, timezone, vis
                 y1: { display: false, min: 0, max: 250 },
             },
         }),
-        [],
+        [t, tempUnit],
     );
 
-    const temperatures = data.map((item) => item.temp);
+    const temperatures = data.map((item) => temp(item.temp));
     const rainiest = Math.max(0, ...data.map((item) => item.pop));
     const summary =
         data.length > 0
-            ? `Temperatura nas próximas ${data.length * 3} horas, de ${Math.round(Math.min(...temperatures))}° a ${Math.round(Math.max(...temperatures))}°. Maior chance de chuva: ${rainiest}%.`
-            : 'Sem dados de previsão.';
+            ? t('chart.summary', { hours: data.length * 3, min: Math.min(...temperatures), max: Math.max(...temperatures), rain: rainiest })
+            : t('chart.noData');
 
     return (
         <section className="panel chart" aria-labelledby="chart-title">
-            <h2 id="chart-title" className="panel__title">Temperatura e chuva · 24 h</h2>
+            <h2 id="chart-title" className="panel__title">{t('chart.title')}</h2>
             <div className="chart__canvas">
                 {data.length > 0 ? (
                     <Chart type="bar" data={chartData} options={options} role="img" aria-label={summary} />
                 ) : (
-                    <p className="panel__empty">Previsão indisponível no momento.</p>
+                    <p className="panel__empty">{t('forecast.unavailable')}</p>
                 )}
             </div>
         </section>

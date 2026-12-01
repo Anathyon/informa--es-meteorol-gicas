@@ -17,10 +17,18 @@
  */
 
 const OPENWEATHER_URL = 'https://api.openweathermap.org/data/2.5';
+const OPENWEATHER_ONECALL_URL = 'https://api.openweathermap.org/data/3.0/onecall';
 const OPENWEATHER_GEO_URL = 'https://api.openweathermap.org/geo/1.0';
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/reverse';
 const OPENWEATHER_TILES_URL = 'https://tile.openweathermap.org/map';
 const UNSPLASH_SEARCH_URL = 'https://api.unsplash.com/search/photos';
+
+/** Idiomas aceitos para as descrições do clima (allowlist: nada vindo do cliente é repassado cru). */
+const WEATHER_LANGS: ReadonlySet<string> = new Set(['pt_br', 'en', 'es']);
+const weatherLang = (searchParams: URLSearchParams): string => {
+    const lang = searchParams.get('lang') ?? 'pt_br';
+    return WEATHER_LANGS.has(lang) ? lang : 'pt_br';
+};
 
 const TILE_LAYERS: ReadonlySet<string> = new Set(['temp_new', 'precipitation_new', 'pressure_new', 'wind_new']);
 const UPSTREAM_TIMEOUT_MS = 8_000;
@@ -140,7 +148,7 @@ const locationParams = (searchParams: URLSearchParams): URLSearchParams => {
 function openWeather(service: 'weather' | 'forecast', searchParams: URLSearchParams): Promise<Response> {
     const params = locationParams(searchParams);
     params.set('units', 'metric');
-    params.set('lang', 'pt_br');
+    params.set('lang', weatherLang(searchParams));
     params.set('appid', requireKey('OPENWEATHERMAP_API_KEY'));
     return callUpstream(`${OPENWEATHER_URL}/${service}?${params}`, { kind: 'json', cacheSeconds: 600 });
 }
@@ -218,6 +226,38 @@ async function reverseGeocode(searchParams: URLSearchParams): Promise<Response> 
     });
 }
 
+/**
+ * Alertas oficiais (One Call 3.0). Esse plano da OpenWeatherMap exige assinatura própria
+ * ("One Call by Call", com cota gratuita e cartão cadastrado), então é opt-in:
+ * defina OPENWEATHERMAP_ONECALL=true. Sem isso, responde "sem alertas", sem chamar ninguém.
+ */
+async function officialAlerts(searchParams: URLSearchParams): Promise<Response> {
+    const lat = roundCoordinate(toNumber(searchParams.get('lat'), -90, 90));
+    const lon = roundCoordinate(toNumber(searchParams.get('lon'), -180, 180));
+
+    const empty = () =>
+        new Response(JSON.stringify({ alerts: [] }), {
+            status: 200,
+            headers: {
+                'content-type': 'application/json; charset=utf-8',
+                'cache-control': 'public, max-age=300, s-maxage=900',
+                'x-content-type-options': 'nosniff',
+            },
+        });
+    if (process.env.OPENWEATHERMAP_ONECALL !== 'true') return empty();
+
+    const params = new URLSearchParams({
+        lat,
+        lon,
+        exclude: 'current,minutely,hourly,daily',
+        lang: weatherLang(searchParams),
+        appid: requireKey('OPENWEATHERMAP_API_KEY'),
+    });
+    const upstream = await callUpstream(`${OPENWEATHER_ONECALL_URL}?${params}`, { kind: 'json', cacheSeconds: 900 });
+    // Plano não assinado, cota esgotada etc.: alertas são complementares, então não viram erro.
+    return upstream.ok ? upstream : empty();
+}
+
 function airPollution(searchParams: URLSearchParams): Promise<Response> {
     const params = new URLSearchParams({
         lat: roundCoordinate(toNumber(searchParams.get('lat'), -90, 90)),
@@ -258,12 +298,60 @@ function mapTile(searchParams: URLSearchParams): Promise<Response> {
     });
 }
 
+/* ----------------------------- limite de uso ---------------------------- */
+
+/**
+ * Limite de requisições por IP (janela fixa de 1 minuto).
+ *
+ * Fica na memória da instância: na Vercel cada instância tem o seu contador, então é uma proteção
+ * "de melhor esforço" contra abuso simples (laços, scripts). Para um limite global e rigoroso,
+ * combine com uma regra de Rate Limiting no Vercel Firewall (veja o README).
+ * Tiles de mapa têm um teto maior, porque uma única tela pede dezenas por vez.
+ */
+const WINDOW_MS = 60_000;
+const MAX_TRACKED_CLIENTS = 5_000;
+const hits = new Map<string, { count: number; resetAt: number }>();
+
+const limitFor = (service: string | null): number => {
+    const configured = Number(process.env.RATE_LIMIT_PER_MINUTE);
+    const base = Number.isInteger(configured) && configured > 0 ? configured : 60;
+    return service === 'tile' ? base * 10 : base;
+};
+
+/** Segundos até liberar, ou `0` se a requisição pode seguir. */
+function rateLimitedFor(request: Request, service: string | null): number {
+    // A Vercel coloca o IP real do cliente no primeiro item de x-forwarded-for.
+    const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+    const key = `${ip}|${service === 'tile' ? 'tile' : 'api'}`;
+    const now = Date.now();
+
+    if (hits.size > MAX_TRACKED_CLIENTS) {
+        for (const [id, entry] of hits) if (entry.resetAt <= now) hits.delete(id);
+        if (hits.size > MAX_TRACKED_CLIENTS) hits.clear();
+    }
+
+    const entry = hits.get(key);
+    if (!entry || entry.resetAt <= now) {
+        hits.set(key, { count: 1, resetAt: now + WINDOW_MS });
+        return 0;
+    }
+    entry.count += 1;
+    return entry.count > limitFor(service) ? Math.ceil((entry.resetAt - now) / 1000) : 0;
+}
+
 /* ------------------------------- handler ------------------------------- */
 
 export async function GET(request: Request): Promise<Response> {
     if (!isSameSite(request)) return json({ error: 'forbidden' }, 403);
 
     const { searchParams } = new URL(request.url);
+    const retryAfter = rateLimitedFor(request, searchParams.get('service'));
+    if (retryAfter > 0) {
+        const response = json({ error: 'rate_limited' }, 429);
+        response.headers.set('retry-after', String(retryAfter));
+        return response;
+    }
+
     try {
         switch (searchParams.get('service')) {
             case 'weather':
@@ -272,6 +360,8 @@ export async function GET(request: Request): Promise<Response> {
                 return await openWeather('forecast', searchParams);
             case 'air':
                 return await airPollution(searchParams);
+            case 'alerts':
+                return await officialAlerts(searchParams);
             case 'geocode':
                 return await reverseGeocode(searchParams);
             case 'image':

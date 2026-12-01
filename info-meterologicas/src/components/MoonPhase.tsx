@@ -1,5 +1,7 @@
 import React, { useId } from 'react';
 import { useNow } from '../hooks/useNow';
+import { useI18n } from '../i18n/useI18n';
+import type { MessageKey } from '../i18n/translate';
 import { getMoonPhase } from '../utils/moon';
 
 interface MoonPhaseProps {
@@ -9,9 +11,6 @@ interface MoonPhaseProps {
 
 const CENTER = 50;
 const RADIUS = 44;
-
-const formatShortDate = (ms: number): string =>
-    new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 
 /**
  * Desenha a parte iluminada da Lua: meia circunferência do lado iluminado mais a elipse do
@@ -29,6 +28,9 @@ const litPath = (phase: number): string => {
 
 /** Fase atual da Lua, com iluminação, idade e datas das próximas luas nova e cheia. */
 const MoonPhase: React.FC<MoonPhaseProps> = ({ latitude = 0 }) => {
+    const { t, locale } = useI18n();
+    const formatShortDate = (ms: number): string =>
+        new Date(ms).toLocaleDateString(locale, { day: '2-digit', month: '2-digit' });
     const gradientId = useId();
     const moon = getMoonPhase(useNow(60 * 60_000));
 
@@ -36,12 +38,14 @@ const MoonPhase: React.FC<MoonPhaseProps> = ({ latitude = 0 }) => {
     const southern = latitude < 0;
     const litOnRight = moon.waxing !== southern;
     const illumination = Math.round(moon.illumination * 100);
+    const days = Math.floor(moon.ageDays);
+    const phaseName = t(`moon.${moon.id}` as MessageKey);
 
     return (
         <section className="panel moon" aria-labelledby="moon-title">
-            <h2 id="moon-title" className="panel__title">Fase da lua</h2>
+            <h2 id="moon-title" className="panel__title">{t('moon.title')}</h2>
 
-            <svg className="moon__disc" viewBox="0 0 100 100" role="img" aria-label={`${moon.name}, ${illumination}% iluminada`}>
+            <svg className="moon__disc" viewBox="0 0 100 100" role="img" aria-label={t('moon.discAria', { name: phaseName, percent: illumination })}>
                 <defs>
                     <radialGradient id={gradientId} cx="40%" cy="38%" r="75%">
                         <stop offset="0%" stopColor="#fffdf2" />
@@ -57,18 +61,16 @@ const MoonPhase: React.FC<MoonPhaseProps> = ({ latitude = 0 }) => {
                 <circle cx={CENTER} cy={CENTER} r={RADIUS} className="moon__rim" />
             </svg>
 
-            <p className="moon__name">{moon.name}</p>
-            <p className="moon__meta">
-                {illumination}% iluminada · {Math.floor(moon.ageDays)} {Math.floor(moon.ageDays) === 1 ? 'dia' : 'dias'}
-            </p>
+            <p className="moon__name">{phaseName}</p>
+            <p className="moon__meta">{t(days === 1 ? 'moon.age.one' : 'moon.age.other', { percent: illumination, days })}</p>
 
             <dl className="moon__next">
                 <div>
-                    <dt>Próxima lua cheia</dt>
+                    <dt>{t('moon.nextFull')}</dt>
                     <dd>{formatShortDate(moon.nextFullMoonMs)}</dd>
                 </div>
                 <div>
-                    <dt>Próxima lua nova</dt>
+                    <dt>{t('moon.nextNew')}</dt>
                     <dd>{formatShortDate(moon.nextNewMoonMs)}</dd>
                 </div>
             </dl>

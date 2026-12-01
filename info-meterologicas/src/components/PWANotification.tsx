@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BsArrowRepeat, BsDownload, BsXLg } from 'react-icons/bs';
+import { useI18n } from '../i18n/useI18n';
 import { UPDATE_AVAILABLE_EVENT, applyServiceWorkerUpdate } from '../pwa/registerServiceWorker';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -33,6 +34,7 @@ const rememberDismissal = (): void => {
  * O aviso de atualização tem prioridade e nenhum dos dois some sozinho.
  */
 export const PWANotification = () => {
+    const { t } = useI18n();
     const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
     const [update, setUpdate] = useState<ServiceWorkerRegistration | null>(null);
 
@@ -72,13 +74,13 @@ export const PWANotification = () => {
             <div className="toast-card" role="status">
                 <span className="toast-card__icon"><BsArrowRepeat size={22} aria-hidden="true" /></span>
                 <div className="toast-card__content">
-                    <h2>Nova versão disponível</h2>
-                    <p>Atualize para receber as últimas melhorias.</p>
+                    <h2>{t('pwa.updateTitle')}</h2>
+                    <p>{t('pwa.updateBody')}</p>
                 </div>
                 <button type="button" className="toast-card__btn" onClick={() => applyServiceWorkerUpdate(update)}>
-                    Atualizar
+                    {t('pwa.updateButton')}
                 </button>
-                <button type="button" className="icon-btn" onClick={() => setUpdate(null)} aria-label="Dispensar aviso de atualização">
+                <button type="button" className="icon-btn" onClick={() => setUpdate(null)} aria-label={t('pwa.updateDismiss')}>
                     <BsXLg aria-hidden="true" />
                 </button>
             </div>
@@ -88,16 +90,16 @@ export const PWANotification = () => {
     if (!installPrompt) return null;
 
     return (
-        <div className="toast-card" role="dialog" aria-label="Instalar o aplicativo">
+        <div className="toast-card" role="dialog" aria-label={t('pwa.installLabel')}>
             <span className="toast-card__icon"><BsDownload size={22} aria-hidden="true" /></span>
             <div className="toast-card__content">
-                <h2>Instale o app</h2>
-                <p>Acesso rápido e dados salvos para usar offline.</p>
+                <h2>{t('pwa.installTitle')}</h2>
+                <p>{t('pwa.installBody')}</p>
             </div>
             <button type="button" className="toast-card__btn" onClick={() => void handleInstall()}>
-                Instalar
+                {t('pwa.installButton')}
             </button>
-            <button type="button" className="icon-btn" onClick={handleDismissInstall} aria-label="Agora não">
+            <button type="button" className="icon-btn" onClick={handleDismissInstall} aria-label={t('pwa.installDismiss')}>
                 <BsXLg aria-hidden="true" />
             </button>
         </div>

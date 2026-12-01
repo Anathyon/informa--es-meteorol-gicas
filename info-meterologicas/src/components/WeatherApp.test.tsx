@@ -31,6 +31,7 @@ const bundle = (name: string): WeatherBundle => ({
     daily: [{ dt: 1700023600, dateKey: '2023-11-15', minTemp: 24, maxTemp: 31, icon: '01d', description: 'céu limpo', pop: 30 }],
     airQuality: { aqi: 1, components: { pm2_5: 10, pm10: 20, o3: 30, co: 400 } },
     image: null,
+    alerts: [],
     forecastAvailable: true,
 });
 

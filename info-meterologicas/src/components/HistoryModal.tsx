@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Button, Modal } from 'react-bootstrap';
 import { BsClipboard, BsGeoAlt, BsTrash } from 'react-icons/bs';
+import { useI18n } from '../i18n/useI18n';
 import type { HistoryEntry } from '../types';
 
 interface HistoryModalProps {
@@ -23,6 +24,7 @@ const HistoryModal: React.FC<HistoryModalProps> = ({
     onSelect,
     onRemove,
 }) => {
+    const { t } = useI18n();
     const [copied, setCopied] = useState<string | null>(null);
 
     const handleCopy = async (entry: HistoryEntry) => {
@@ -38,12 +40,12 @@ const HistoryModal: React.FC<HistoryModalProps> = ({
     return (
         <Modal show={show} onHide={handleClose} centered contentClassName="glass-modal" aria-labelledby="history-title">
             <Modal.Header closeButton>
-                <Modal.Title id="history-title">Histórico de locais</Modal.Title>
+                <Modal.Title id="history-title">{t('history.title')}</Modal.Title>
             </Modal.Header>
 
             <Modal.Body>
                 {history.length === 0 ? (
-                    <p className="panel__empty">Nenhuma busca ainda. Os locais que você pesquisar aparecerão aqui.</p>
+                    <p className="panel__empty">{t('history.empty')}</p>
                 ) : (
                     <ul className="history-list">
                         {history.map((entry) => (
@@ -57,8 +59,8 @@ const HistoryModal: React.FC<HistoryModalProps> = ({
                                     type="button"
                                     className="icon-btn"
                                     onClick={() => void handleCopy(entry)}
-                                    aria-label={`Copiar ${entry.name}`}
-                                    title="Copiar nome"
+                                    aria-label={t('history.copy', { name: entry.name })}
+                                    title={t('history.copyTitle')}
                                 >
                                     <BsClipboard aria-hidden="true" />
                                 </button>
@@ -66,8 +68,8 @@ const HistoryModal: React.FC<HistoryModalProps> = ({
                                     type="button"
                                     className="icon-btn icon-btn--danger"
                                     onClick={() => onRemove(entry)}
-                                    aria-label={`Remover ${entry.name} do histórico`}
-                                    title="Remover"
+                                    aria-label={t('history.remove', { name: entry.name })}
+                                    title={t('history.removeTitle')}
                                 >
                                     <BsTrash aria-hidden="true" />
                                 </button>
@@ -76,16 +78,16 @@ const HistoryModal: React.FC<HistoryModalProps> = ({
                     </ul>
                 )}
                 <p className="history-feedback" role="status" aria-live="polite">
-                    {copied ? `"${copied}" copiado!` : ''}
+                    {copied ? t('history.copied', { name: copied }) : ''}
                 </p>
             </Modal.Body>
 
             <Modal.Footer>
                 <Button variant="danger" onClick={onClearHistory} disabled={history.length === 0}>
-                    Limpar tudo
+                    {t('history.clear')}
                 </Button>
                 <Button variant="secondary" onClick={handleClose}>
-                    Fechar
+                    {t('common.close')}
                 </Button>
             </Modal.Footer>
         </Modal>

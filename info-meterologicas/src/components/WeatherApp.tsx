@@ -9,11 +9,13 @@ import { useGeolocationPermission } from '../hooks/useGeolocationPermission';
 import { useNow } from '../hooks/useNow';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { useVisualTheme } from '../hooks/useVisualTheme';
+import { useI18n } from '../i18n/useI18n';
 import { cleanSpokenQuery } from '../utils/search';
 import { getTodayRange } from '../utils/weather';
 import type { HistoryEntry } from '../types';
 
 import AirQuality from './AirQuality';
+import AlertsPanel from './AlertsPanel';
 import AppFooter from './AppFooter';
 import BackgroundPhoto from './BackgroundPhoto';
 import ConfigModal from './ConfigModal';
@@ -37,7 +39,7 @@ const InteractiveMap = lazy(() => import('./InteractiveMap'));
 
 const WeatherApp: React.FC = () => {
     const {
-        weatherData, hourlyForecast, dailyForecast, airQuality, backgroundImage, lastUpdated,
+        weatherData, hourlyForecast, dailyForecast, airQuality, alerts, backgroundImage, lastUpdated,
         source, loading, error, locating, locationNotice, theme, isAutoUpdateEnabled, searchHistory,
     } = useWeatherStore(
         useShallow((state) => ({
@@ -45,6 +47,7 @@ const WeatherApp: React.FC = () => {
             hourlyForecast: state.hourlyForecast,
             dailyForecast: state.dailyForecast,
             airQuality: state.airQuality,
+            alerts: state.alerts,
             backgroundImage: state.backgroundImage,
             lastUpdated: state.lastUpdated,
             source: state.source,
@@ -74,6 +77,7 @@ const WeatherApp: React.FC = () => {
         })),
     );
 
+    const { t, lang } = useI18n();
     const [query, setQuery] = useState('');
     const [validation, setValidation] = useState<string | null>(null);
     const [showHistory, setShowHistory] = useState(false);
@@ -88,6 +92,11 @@ const WeatherApp: React.FC = () => {
     useEffect(() => {
         void initialize();
     }, [initialize]);
+
+    // Leitores de tela e o navegador (hifenização, tradução automática) precisam saber o idioma.
+    useEffect(() => {
+        document.documentElement.lang = lang === 'pt' ? 'pt-BR' : lang;
+    }, [lang]);
 
     useAutoRefresh(isAutoUpdateEnabled, weatherData !== null);
 
@@ -159,7 +168,7 @@ const WeatherApp: React.FC = () => {
             <div className="app__scrim" aria-hidden="true" />
 
             <div className="app__shell">
-                <a className="skip-link" href="#conteudo">Pular para o conteúdo</a>
+                <a className="skip-link" href="#conteudo">{t('app.skip')}</a>
 
                 <SearchBar
                     value={query}
@@ -176,7 +185,7 @@ const WeatherApp: React.FC = () => {
                 />
 
                 <div className="notices">
-                    {!online && <Notice tone="info" message="Você está sem internet. Mostrando os últimos dados salvos." />}
+                    {!online && <Notice tone="info" message={t('app.offline')} />}
                     {locationNotice && (
                         <Notice
                             tone={locationNotice.tone}
@@ -189,7 +198,7 @@ const WeatherApp: React.FC = () => {
                         <Notice
                             tone="error"
                             message={error}
-                            action={{ label: 'Tentar novamente', onClick: handleRetry }}
+                            action={{ label: t('common.retry'), onClick: handleRetry }}
                             onDismiss={dismissError}
                         />
                     )}
@@ -197,7 +206,7 @@ const WeatherApp: React.FC = () => {
 
                 <main id="conteudo" className="dashboard" aria-busy={loading || locating}>
                     {bootstrapping && (
-                        <DashboardSkeleton message={locating ? 'Obtendo sua localização…' : 'Carregando o clima…'} />
+                        <DashboardSkeleton message={locating ? t('app.loading.locating') : t('app.loading.weather')} />
                     )}
 
                     {!weatherData && error && (
@@ -213,6 +222,16 @@ const WeatherApp: React.FC = () => {
                             animate={{ opacity: 1, y: 0 }}
                             transition={{ duration: 0.45, ease: 'easeOut' }}
                         >
+                            {(alerts.length > 0 || hourlyForecast.length > 0) && (
+                                <div className="cell cell--alerts">
+                                    <AlertsPanel
+                                        weather={weatherData}
+                                        hourly={hourlyForecast}
+                                        air={airQuality}
+                                        official={alerts}
+                                    />
+                                </div>
+                            )}
                             <div className="cell cell--hero">
                                 <CurrentWeather
                                     data={weatherData}

@@ -1,6 +1,7 @@
 import React, { useId } from 'react';
 import { BsSunriseFill, BsSunsetFill } from 'react-icons/bs';
 import { useNow } from '../hooks/useNow';
+import { useI18n } from '../i18n/useI18n';
 import { formatCityTime, formatDuration } from '../utils/time';
 
 interface SolarCycleProps {
@@ -21,14 +22,15 @@ const SECONDS_PER_DAY = 86_400;
 
 /** Arco do caminho do Sol no dia, com a posição atual e o tempo restante de luz. */
 const SolarCycle: React.FC<SolarCycleProps> = ({ sunrise, sunset, timezone }) => {
+    const { t, locale } = useI18n();
     const gradientId = useId();
     const nowSeconds = Math.floor(useNow(30_000) / 1000);
 
     if (!sunrise || !sunset || sunset <= sunrise) {
         return (
             <section className="panel solar" aria-labelledby="solar-title">
-                <h2 id="solar-title" className="panel__title">Ciclo solar</h2>
-                <p className="panel__empty">Horários do Sol indisponíveis para este local.</p>
+                <h2 id="solar-title" className="panel__title">{t('solar.title')}</h2>
+                <p className="panel__empty">{t('solar.unavailable')}</p>
             </section>
         );
     }
@@ -42,19 +44,19 @@ const SolarCycle: React.FC<SolarCycleProps> = ({ sunrise, sunset, timezone }) =>
     const sunY = HORIZON_Y - RADIUS * Math.sin(angle);
 
     let status: string;
-    if (isDay) status = `Faltam ${formatDuration(sunset - nowSeconds)} para o pôr do sol`;
-    else if (nowSeconds < sunrise) status = `O sol nasce em ${formatDuration(sunrise - nowSeconds)}`;
-    else status = `O sol nasce em cerca de ${formatDuration(sunrise + SECONDS_PER_DAY - nowSeconds)}`;
+    if (isDay) status = t('solar.untilSunset', { duration: formatDuration(sunset - nowSeconds) });
+    else if (nowSeconds < sunrise) status = t('solar.sunriseIn', { duration: formatDuration(sunrise - nowSeconds) });
+    else status = t('solar.sunriseAbout', { duration: formatDuration(sunrise + SECONDS_PER_DAY - nowSeconds) });
 
     return (
         <section className="panel solar" aria-labelledby="solar-title">
-            <h2 id="solar-title" className="panel__title">Ciclo solar</h2>
+            <h2 id="solar-title" className="panel__title">{t('solar.title')}</h2>
 
             <svg
                 className="solar__arc"
                 viewBox="0 0 240 130"
                 role="img"
-                aria-label={`Posição do Sol: ${isDay ? 'dia' : 'noite'}. ${status}.`}
+                aria-label={t('solar.arcAria', { phase: t(isDay ? 'solar.day' : 'solar.night'), status })}
             >
                 <defs>
                     <radialGradient id={gradientId}>
@@ -79,17 +81,17 @@ const SolarCycle: React.FC<SolarCycleProps> = ({ sunrise, sunset, timezone }) =>
             <div className="solar__times">
                 <div>
                     <BsSunriseFill aria-hidden="true" className="solar__icon solar__icon--rise" />
-                    <span className="solar__caption">Nascer</span>
-                    <strong>{formatCityTime(sunrise, timezone)}</strong>
+                    <span className="solar__caption">{t('solar.sunrise')}</span>
+                    <strong>{formatCityTime(sunrise, timezone, locale)}</strong>
                 </div>
                 <div>
-                    <span className="solar__caption">Duração do dia</span>
+                    <span className="solar__caption">{t('solar.dayLength')}</span>
                     <strong>{formatDuration(sunset - sunrise)}</strong>
                 </div>
                 <div>
                     <BsSunsetFill aria-hidden="true" className="solar__icon solar__icon--set" />
-                    <span className="solar__caption">Pôr</span>
-                    <strong>{formatCityTime(sunset, timezone)}</strong>
+                    <span className="solar__caption">{t('solar.sunset')}</span>
+                    <strong>{formatCityTime(sunset, timezone, locale)}</strong>
                 </div>
             </div>
         </section>

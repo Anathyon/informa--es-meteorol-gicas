@@ -2,6 +2,7 @@ import React from 'react';
 import { Modal } from 'react-bootstrap';
 import { motion } from 'framer-motion';
 import { BsArrowClockwise, BsMicFill, BsMicMuteFill } from 'react-icons/bs';
+import { useI18n } from '../i18n/useI18n';
 
 interface VoiceSearchModalProps {
     show: boolean;
@@ -13,7 +14,14 @@ interface VoiceSearchModalProps {
 }
 
 const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({ show, onHide, transcript, isListening, error, onRetry }) => {
-    const title = error ? 'Não foi possível ouvir' : isListening ? 'Ouvindo...' : transcript ? 'Processando...' : 'Aguardando áudio...';
+    const { t } = useI18n();
+    const title = error
+        ? t('voice.failed')
+        : isListening
+          ? t('voice.listening')
+          : transcript
+            ? t('voice.processing')
+            : t('voice.waiting');
 
     return (
         <Modal
@@ -37,17 +45,17 @@ const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({ show, onHide, trans
                 {error ? (
                     <p className="voice__error" role="alert">{error}</p>
                 ) : (
-                    <p className="voice__transcript">"{transcript || 'Fale o local que deseja pesquisar...'}"</p>
+                    <p className="voice__transcript">"{transcript || t('voice.prompt')}"</p>
                 )}
 
                 <div className="voice__actions">
                     {(error || (!isListening && !transcript)) && (
                         <button type="button" className="btn-glass btn-glass--primary" onClick={onRetry}>
-                            <BsArrowClockwise aria-hidden="true" /> Tentar novamente
+                            <BsArrowClockwise aria-hidden="true" /> {t('common.retry')}
                         </button>
                     )}
                     <button type="button" className="btn-glass" onClick={onHide}>
-                        Cancelar
+                        {t('voice.cancel')}
                     </button>
                 </div>
             </Modal.Body>

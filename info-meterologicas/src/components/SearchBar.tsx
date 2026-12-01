@@ -1,5 +1,6 @@
 import React, { useId } from 'react';
 import { BsClockHistory, BsGearFill, BsGeoAltFill, BsMicFill, BsSearch } from 'react-icons/bs';
+import { useI18n } from '../i18n/useI18n';
 import { MAX_QUERY_LENGTH } from '../utils/search';
 
 interface SearchBarProps {
@@ -34,6 +35,7 @@ const SearchBar: React.FC<SearchBarProps> = ({
     validationMessage,
     suggestions,
 }) => {
+    const { t } = useI18n();
     const inputId = useId();
     const listId = useId();
     const errorId = useId();
@@ -50,7 +52,7 @@ const SearchBar: React.FC<SearchBarProps> = ({
                 }}
             >
                 <label htmlFor={inputId} className="visually-hidden">
-                    Pesquisar cidade ou local
+                    {t('search.label')}
                 </label>
 
                 <div className={`searchbox${validationMessage ? ' is-invalid' : ''}`}>
@@ -61,7 +63,7 @@ const SearchBar: React.FC<SearchBarProps> = ({
                         type="search"
                         value={value}
                         onChange={(event) => onChange(event.target.value)}
-                        placeholder="Pesquisar cidade ou local…"
+                        placeholder={t('search.placeholder')}
                         autoComplete="off"
                         enterKeyHint="search"
                         maxLength={MAX_QUERY_LENGTH}
@@ -73,13 +75,13 @@ const SearchBar: React.FC<SearchBarProps> = ({
                         type="button"
                         className="icon-btn"
                         onClick={onVoice}
-                        aria-label="Pesquisar por voz"
-                        title="Pesquisar por voz"
+                        aria-label={t('search.voice')}
+                        title={t('search.voice')}
                     >
                         <BsMicFill aria-hidden="true" />
                     </button>
                     <button type="submit" className="searchbox__submit" disabled={busy}>
-                        Buscar
+                        {t('search.submit')}
                     </button>
                 </div>
 
@@ -103,21 +105,21 @@ const SearchBar: React.FC<SearchBarProps> = ({
                     onClick={onLocate}
                     disabled={locating}
                     aria-busy={locating}
-                    title="Usar minha localização atual"
+                    title={t('search.locateTitle')}
                 >
                     {locating ? <span className="spinner" aria-hidden="true" /> : <BsGeoAltFill aria-hidden="true" />}
-                    <span>{locating ? 'Localizando…' : 'Minha localização'}</span>
+                    <span>{locating ? t('search.locating') : t('search.locate')}</span>
                 </button>
-                <button type="button" className="pill-btn" onClick={onOpenHistory} title="Histórico de locais">
+                <button type="button" className="pill-btn" onClick={onOpenHistory} title={t('search.historyTitle')}>
                     <BsClockHistory aria-hidden="true" />
-                    <span>Histórico</span>
+                    <span>{t('search.history')}</span>
                 </button>
                 <button
                     type="button"
                     className="icon-btn icon-btn--bordered"
                     onClick={onOpenSettings}
-                    aria-label="Configurações"
-                    title="Configurações"
+                    aria-label={t('search.settings')}
+                    title={t('search.settings')}
                 >
                     <BsGearFill aria-hidden="true" />
                 </button>

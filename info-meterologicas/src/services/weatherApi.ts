@@ -7,8 +7,10 @@ import type {
     ForecastResult,
     HourlyForecastData,
     LocationQuery,
+    OfficialAlert,
     WeatherData,
 } from '../types';
+import { WEATHER_LANG, type Language } from '../i18n/translate';
 import { cityDateKey } from '../utils/time';
 import { ApiError, fetchJson, type FetchJsonOptions } from './http';
 
@@ -17,6 +19,9 @@ import { ApiError, fetchJson, type FetchJsonOptions } from './http';
  * o navegador nunca vê a chave da OpenWeatherMap.
  */
 const PROXY_URL = '/api/proxy';
+
+/** Opções de rede + idioma das descrições do clima. */
+export type ApiOptions = FetchJsonOptions & { language?: Language };
 
 /** A API gratuita entrega intervalos de 3 h: 8 itens = próximas 24 horas. */
 export const HOURLY_SLOTS = 8;
@@ -33,7 +38,7 @@ const locationParams = (query: LocationQuery): Record<string, string | number> =
  * Monta a URL do proxy com `URLSearchParams`, que codifica corretamente nomes com espaço,
  * acento, `&`, `#` etc. (nunca concatenamos texto do usuário diretamente na URL).
  */
-const buildUrl = (service: 'weather' | 'forecast' | 'air' | 'geocode', params: Record<string, string | number>): string => {
+const buildUrl = (service: 'weather' | 'forecast' | 'air' | 'geocode' | 'alerts', params: Record<string, string | number>): string => {
     const search = new URLSearchParams({ service });
     Object.entries(params).forEach(([key, value]) => search.set(key, String(value)));
     return `${PROXY_URL}?${search}`;
@@ -42,9 +47,9 @@ const buildUrl = (service: 'weather' | 'forecast' | 'air' | 'geocode', params: R
 /** Busca o clima atual por nome de cidade ou coordenadas. */
 export const fetchCurrentWeather = async (
     query: LocationQuery,
-    options?: FetchJsonOptions,
+    options: ApiOptions = {},
 ): Promise<WeatherData> => {
-    const url = buildUrl('weather', locationParams(query));
+    const url = buildUrl('weather', { ...locationParams(query), lang: WEATHER_LANG[options.language ?? 'pt'] });
     const data = await fetchJson<WeatherData>(url, options);
 
     if (!data?.main || !Array.isArray(data.weather) || data.weather.length === 0 || !data.coord) {
@@ -151,9 +156,9 @@ export const buildDailyForecast = (list: ForecastItem[], tzOffsetSeconds = 0): D
 /** Previsão por hora (24 h) e por dia, já no formato usado pela interface. */
 export const fetchForecastData = async (
     query: LocationQuery,
-    options?: FetchJsonOptions,
+    options: ApiOptions = {},
 ): Promise<ForecastResult> => {
-    const url = buildUrl('forecast', locationParams(query));
+    const url = buildUrl('forecast', { ...locationParams(query), lang: WEATHER_LANG[options.language ?? 'pt'] });
     const data = await fetchJson<ForecastApiResponse>(url, options);
 
     if (!Array.isArray(data?.list)) throw new ApiError('bad_response');
@@ -176,4 +181,41 @@ export const fetchAirQuality = async (
     const first = data?.list?.[0];
     if (!first) return null;
     return { aqi: first.main.aqi, components: first.components };
+};
+
+/**
+ * Alertas oficiais do local (One Call 3.0). O proxy só consulta o serviço quando o recurso está
+ * habilitado no servidor; sem ele (ou se falhar), devolve lista vazia — alertas são complementares.
+ */
+export const fetchAlerts = async (lat: number, lon: number, options: ApiOptions = {}): Promise<OfficialAlert[]> => {
+    try {
+        const data = await fetchJson<{ alerts?: unknown }>(
+            buildUrl('alerts', {
+                lat: roundCoordinate(lat),
+                lon: roundCoordinate(lon),
+                lang: WEATHER_LANG[options.language ?? 'pt'],
+            }),
+            options,
+        );
+        if (!Array.isArray(data?.alerts)) return [];
+        return data.alerts
+            .filter(
+                (item): item is OfficialAlert =>
+                    !!item &&
+                    typeof item === 'object' &&
+                    typeof (item as OfficialAlert).event === 'string' &&
+                    typeof (item as OfficialAlert).start === 'number' &&
+                    typeof (item as OfficialAlert).end === 'number',
+            )
+            .map((item) => ({
+                sender: typeof item.sender === 'string' ? item.sender : '',
+                event: item.event,
+                start: item.start,
+                end: item.end,
+                description: typeof item.description === 'string' ? item.description : '',
+            }))
+            .slice(0, 5);
+    } catch {
+        return [];
+    }
 };

@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Cancela execuções antigas da mesma branch quando chega um commit novo.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Lint, tipos, testes e build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Testes
+        run: npm test -- --ci
+
+      # `build` roda `tsc -b` (tipos do app, dos testes e da função serverless) e o build do Vite.
+      - name: Build
+        run: npm run build
+
+      - name: Confere que nenhuma chave vazou para o bundle
+        run: |
+          if grep -rIl --include='*.js' --include='*.html' -e 'appid=' -e 'VITE_OPENWEATHER' -e 'VITE_UNSPLASH' dist; then
+            echo "::error::Há referência a chaves de API no bundle publicado."
+            exit 1
+          fi
+
+  audit:
+    name: Auditoria de dependências
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high

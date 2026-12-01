@@ -1,6 +1,8 @@
 export const MIN_QUERY_LENGTH = 2;
 export const MAX_QUERY_LENGTH = 100;
 
+import { translate, type Language } from '../i18n/translate';
+
 export type QueryValidation =
     | { ok: true; value: string }
     | { ok: false; message: string };
@@ -10,18 +12,18 @@ export type QueryValidation =
  * colapsa espaços e confere o tamanho. O valor retornado é seguro para ser
  * enviado às APIs (a codificação da URL é feita pela camada de serviços).
  */
-export const validateSearchQuery = (raw: string): QueryValidation => {
+export const validateSearchQuery = (raw: string, language: Language = 'pt'): QueryValidation => {
     // eslint-disable-next-line no-control-regex
     const value = raw.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim();
 
     if (!value) {
-        return { ok: false, message: 'Digite o nome de uma cidade ou local.' };
+        return { ok: false, message: translate(language, 'search.empty') };
     }
     if (value.length < MIN_QUERY_LENGTH) {
-        return { ok: false, message: `Digite pelo menos ${MIN_QUERY_LENGTH} caracteres.` };
+        return { ok: false, message: translate(language, 'search.tooShort', { n: MIN_QUERY_LENGTH }) };
     }
     if (value.length > MAX_QUERY_LENGTH) {
-        return { ok: false, message: `O nome do local é muito longo (máximo de ${MAX_QUERY_LENGTH} caracteres).` };
+        return { ok: false, message: translate(language, 'search.tooLong', { n: MAX_QUERY_LENGTH }) };
     }
     return { ok: true, value };
 };

@@ -1,4 +1,5 @@
 import React from 'react';
+import { useI18n } from '../i18n/useI18n';
 import { BsExclamationOctagonFill, BsExclamationTriangleFill, BsInfoCircleFill, BsXLg } from 'react-icons/bs';
 
 type NoticeTone = 'info' | 'warning' | 'error';
@@ -18,6 +19,7 @@ const ICONS = {
 
 /** Faixa de aviso: informação, alerta ou erro, com ação opcional e botão de fechar. */
 const Notice: React.FC<NoticeProps> = ({ tone, message, action, onDismiss }) => {
+    const { t } = useI18n();
     const Icon = ICONS[tone];
 
     return (
@@ -31,7 +33,7 @@ const Notice: React.FC<NoticeProps> = ({ tone, message, action, onDismiss }) => 
                 </button>
             )}
             {onDismiss && (
-                <button type="button" className="icon-btn notice__close" onClick={onDismiss} aria-label="Fechar aviso">
+                <button type="button" className="icon-btn notice__close" onClick={onDismiss} aria-label={t('notice.dismiss')}>
                     <BsXLg aria-hidden="true" />
                 </button>
             )}

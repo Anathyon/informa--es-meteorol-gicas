@@ -9,8 +9,10 @@ const UNSPLASH_KEY = 'SEGREDO-UNSPLASH-456';
 const mockFetch = jest.fn();
 global.fetch = mockFetch as unknown as typeof fetch;
 
+// Cada chamada vem de um IP diferente, para o limite de requisições não interferir nos outros testes.
+let nextClient = 0;
 const call = (query: string, headers: Record<string, string> = {}) =>
-    GET(new Request(`https://app.example.com/api/proxy?${query}`, { headers }));
+    GET(new Request(`https://app.example.com/api/proxy?${query}`, { headers: { 'x-forwarded-for': `10.0.0.${++nextClient}`, ...headers } }));
 
 const upstreamJson = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -188,5 +190,82 @@ describe('proxy: imagens e tiles', () => {
         expect(response.headers.get('content-type')).toBe('image/png');
         expect(response.headers.get('cache-control')).toMatch(/s-maxage=3600/);
         expect(String(mockFetch.mock.calls[0][0])).toContain('/temp_new/3/2/4.png');
+    });
+});
+
+describe('proxy: idioma', () => {
+    it('repassa só idiomas da allowlist', async () => {
+        mockFetch.mockResolvedValue(upstreamJson({}));
+        await call('service=weather&q=Recife&lang=en');
+        await call('service=weather&q=Recife&lang=xx%26appid%3Droubada');
+
+        expect(new URL(mockFetch.mock.calls[0][0] as string).searchParams.get('lang')).toBe('en');
+        const second = new URL(mockFetch.mock.calls[1][0] as string);
+        expect(second.searchParams.get('lang')).toBe('pt_br');
+        expect(second.searchParams.getAll('appid')).toEqual([OWM_KEY]);
+    });
+});
+
+describe('proxy: alertas oficiais', () => {
+    afterEach(() => {
+        delete process.env.OPENWEATHERMAP_ONECALL;
+    });
+
+    it('sem o recurso habilitado, responde "sem alertas" sem chamar a API', async () => {
+        const response = await call('service=alerts&lat=1&lon=2');
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ alerts: [] });
+        expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('habilitado, consulta o One Call com a chave do servidor', async () => {
+        process.env.OPENWEATHERMAP_ONECALL = 'true';
+        mockFetch.mockResolvedValue(upstreamJson({ alerts: [{ event: 'Heat', start: 1, end: 2 }] }));
+        const response = await call('service=alerts&lat=1&lon=2&lang=es');
+
+        const url = new URL(mockFetch.mock.calls[0][0] as string);
+        expect(url.pathname).toBe('/data/3.0/onecall');
+        expect(url.searchParams.get('exclude')).toBe('current,minutely,hourly,daily');
+        expect(url.searchParams.get('lang')).toBe('es');
+        expect(url.searchParams.getAll('appid')).toEqual([OWM_KEY]);
+        expect((await response.json()).alerts).toHaveLength(1);
+    });
+
+    it('se a assinatura não estiver ativa, não vira erro: devolve lista vazia', async () => {
+        process.env.OPENWEATHERMAP_ONECALL = 'true';
+        mockFetch.mockResolvedValue(upstreamJson({ cod: 401 }, 401));
+        const response = await call('service=alerts&lat=1&lon=2');
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ alerts: [] });
+    });
+});
+
+describe('proxy: limite de requisições', () => {
+    afterEach(() => {
+        delete process.env.RATE_LIMIT_PER_MINUTE;
+    });
+
+    it('bloqueia o excesso de um mesmo IP com 429 e Retry-After, sem afetar outros IPs', async () => {
+        process.env.RATE_LIMIT_PER_MINUTE = '3';
+        mockFetch.mockImplementation(async () => upstreamJson({}));
+        const greedy = { 'x-forwarded-for': '203.0.113.7' };
+
+        for (let i = 0; i < 3; i += 1) expect((await call('service=air&lat=1&lon=2', greedy)).status).toBe(200);
+        const blocked = await call('service=air&lat=1&lon=2', greedy);
+        expect(blocked.status).toBe(429);
+        expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
+        expect(await blocked.json()).toEqual({ error: 'rate_limited' });
+
+        expect((await call('service=air&lat=1&lon=2', { 'x-forwarded-for': '203.0.113.8' })).status).toBe(200);
+    });
+
+    it('tiles têm um teto 10x maior (um mapa pede dezenas de uma vez)', async () => {
+        process.env.RATE_LIMIT_PER_MINUTE = '2';
+        mockFetch.mockImplementation(async () => new Response(new Uint8Array([1]), { status: 200 }));
+        const client = { 'x-forwarded-for': '203.0.113.9' };
+        for (let i = 0; i < 20; i += 1) {
+            expect((await call('service=tile&layer=temp_new&z=1&x=0&y=0', client)).status).toBe(200);
+        }
+        expect((await call('service=tile&layer=temp_new&z=1&x=0&y=0', client)).status).toBe(429);
     });
 });

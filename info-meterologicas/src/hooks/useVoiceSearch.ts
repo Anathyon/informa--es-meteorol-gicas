@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LOCALES, translate, type MessageKey } from '../i18n/translate';
+import { useWeatherStore } from '../store/weatherStore';
 
 /* A Web Speech API ainda não faz parte das definições de tipos do TypeScript (lib.dom).
    Declaramos só o que usamos, em vez de recorrer a `any`. */
@@ -48,17 +50,16 @@ const getRecognitionConstructor = (): SpeechRecognitionConstructor | null => {
     return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
 };
 
-const unsupportedMessage = (): string =>
-    navigator.userAgent.toLowerCase().includes('firefox')
-        ? 'O Firefox não suporta Pesquisa por Voz nativamente. Tente usar Chrome ou Edge.'
-        : 'Seu navegador não suporta reconhecimento de voz.';
+const unsupportedKey = (): MessageKey =>
+    navigator.userAgent.toLowerCase().includes('firefox') ? 'voice.error.firefox' : 'voice.error.unsupported';
 
-const ERROR_MESSAGES: Record<string, string> = {
-    'no-speech': 'Nenhuma fala detectada. Tente novamente.',
-    'not-allowed': 'Permissão de microfone negada. Libere o microfone nas configurações do navegador.',
-    'service-not-allowed': 'Permissão de microfone negada. Libere o microfone nas configurações do navegador.',
-    'audio-capture': 'Nenhum microfone foi encontrado.',
-    'network': 'Sem conexão com o serviço de reconhecimento de voz.',
+/** Erro do reconhecimento de voz → chave de texto traduzível. */
+const ERROR_KEYS: Record<string, MessageKey> = {
+    'no-speech': 'voice.error.noSpeech',
+    'not-allowed': 'voice.error.denied',
+    'service-not-allowed': 'voice.error.denied',
+    'audio-capture': 'voice.error.noMic',
+    'network': 'voice.error.network',
 };
 
 interface UseVoiceSearchProps {
@@ -81,7 +82,12 @@ interface UseVoiceSearchReturn {
 const useVoiceSearch = ({ onResult, onError }: UseVoiceSearchProps): UseVoiceSearchReturn => {
     const [isListening, setIsListening] = useState(false);
     const [transcript, setTranscript] = useState('');
-    const [runtimeError, setRuntimeError] = useState<string | null>(null);
+    const language = useWeatherStore((state) => state.language);
+    const languageRef = useRef(language);
+    useEffect(() => {
+        languageRef.current = language;
+    }, [language]);
+    const [runtimeErrorKey, setRuntimeErrorKey] = useState<MessageKey | null>(null);
     const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
     // Os callbacks ficam em refs para o reconhecimento não ser recriado quando eles mudam.
@@ -93,7 +99,8 @@ const useVoiceSearch = ({ onResult, onError }: UseVoiceSearchProps): UseVoiceSea
     }, [onResult, onError]);
 
     const isSupported = useMemo(() => getRecognitionConstructor() !== null, []);
-    const error = runtimeError ?? (isSupported ? null : unsupportedMessage());
+    const errorKey = runtimeErrorKey ?? (isSupported ? null : unsupportedKey());
+    const error = errorKey ? translate(language, errorKey) : null;
 
     useEffect(() => {
         const Recognition = getRecognitionConstructor();
@@ -102,11 +109,11 @@ const useVoiceSearch = ({ onResult, onError }: UseVoiceSearchProps): UseVoiceSea
         const recognition = new Recognition();
         recognition.continuous = false;
         recognition.interimResults = true;
-        recognition.lang = navigator.language || 'pt-BR';
+        recognition.lang = LOCALES[languageRef.current];
 
         recognition.onstart = () => {
             setIsListening(true);
-            setRuntimeError(null);
+            setRuntimeErrorKey(null);
             setTranscript('');
         };
 
@@ -128,10 +135,10 @@ const useVoiceSearch = ({ onResult, onError }: UseVoiceSearchProps): UseVoiceSea
             // "aborted" é o cancelamento feito pelo próprio usuário: não é um erro.
             if (event.error === 'aborted') return;
 
-            const message = ERROR_MESSAGES[event.error] ?? 'Erro ao reconhecer áudio.';
-            setRuntimeError(message);
+            const key = ERROR_KEYS[event.error] ?? 'voice.error.generic';
+            setRuntimeErrorKey(key);
             setIsListening(false);
-            onErrorRef.current?.(message);
+            onErrorRef.current?.(translate(languageRef.current, key));
         };
 
         recognition.onend = () => setIsListening(false);
@@ -149,9 +156,10 @@ const useVoiceSearch = ({ onResult, onError }: UseVoiceSearchProps): UseVoiceSea
     }, []);
 
     const startListening = useCallback(() => {
-        setRuntimeError(null);
+        setRuntimeErrorKey(null);
         setTranscript('');
         try {
+            if (recognitionRef.current) recognitionRef.current.lang = LOCALES[languageRef.current];
             recognitionRef.current?.start();
         } catch {
             // `start()` lança se o reconhecimento já estiver em andamento: pode ser ignorado.

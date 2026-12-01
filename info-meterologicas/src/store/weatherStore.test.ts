@@ -29,6 +29,7 @@ const bundle = (name: string, lat?: number, lon?: number): WeatherBundle => ({
     daily: [],
     airQuality: null,
     image: null,
+    alerts: [],
     forecastAvailable: true,
 });
 
@@ -219,5 +220,37 @@ describe('persistência', () => {
         expect(state.searchHistory).toEqual([]);
         expect(state.weatherData).toBeNull();
         expect(state.lastLocation).toBeNull();
+    });
+});
+
+describe('idioma e unidades', () => {
+    it('trocar o idioma busca o clima de novo no idioma escolhido', async () => {
+        fetchBundle.mockResolvedValue(bundle('Recife'));
+        await useWeatherStore.getState().fetchWeatherData({ city: 'Recife' });
+        fetchBundle.mockClear();
+
+        useWeatherStore.getState().setLanguage('en');
+        await Promise.resolve();
+
+        expect(useWeatherStore.getState().language).toBe('en');
+        expect(fetchBundle).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ language: 'en' }));
+    });
+
+    it('as mensagens de erro e de validação seguem o idioma', async () => {
+        useWeatherStore.getState().setLanguage('en');
+        expect((await useWeatherStore.getState().searchCity('')).message).toBe('Type the name of a city or place.');
+
+        fetchBundle.mockRejectedValue(new ApiError('not_found'));
+        await useWeatherStore.getState().fetchWeatherData({ city: 'Xyz' });
+        expect(useWeatherStore.getState().error).toBe('Place not found. Check the name and try again.');
+    });
+
+    it('unidades e idioma são salvos, e valores inválidos do localStorage são ignorados', () => {
+        useWeatherStore.getState().setUnits('imperial');
+        expect(JSON.parse(localStorage.getItem('weather-app-storage') as string).state).toMatchObject({ units: 'imperial', language: 'pt' });
+
+        const merge = useWeatherStore.persist.getOptions().merge as (p: unknown, c: unknown) => { language: string; units: string };
+        const result = merge({ language: 'klingon', units: 'furlongs' }, { language: 'pt', units: 'metric' });
+        expect(result).toMatchObject({ language: 'pt', units: 'metric' });
     });
 });

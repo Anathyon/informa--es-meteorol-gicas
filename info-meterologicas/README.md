@@ -25,6 +25,8 @@ O projeto combina **dados confiáveis**, **temas dinâmicos** e **design respons
 - ✅ **Fases da Lua**: Cálculo e visualização da fase lunar atual
 - ✅ **Sincronização de Fuso Horário**: Relógio sempre atualizado com a hora local da cidade pesquisada
 - ✅ **Qualidade do ar** com índice AQI e poluentes  
+- ✅ **Alertas**: avisos práticos (chuva forte, tempestade, vento, calor/frio, ar ruim) e, opcionalmente, alertas oficiais  
+- ✅ **3 idiomas** (Português, English, Español) e **unidades** métricas (°C, km/h) ou imperiais (°F, mph), escolhidos nas configurações  
 - ✅ **Validação de entrada** com mensagens de erro claras  
 - ✅ **Funciona offline (PWA)**: reabre com os últimos dados salvos e avisa quando há nova versão  
 - ✅ **Acessível**: navegação por teclado, leitores de tela, contraste AA e respeito a "reduzir movimento"  
@@ -108,6 +110,15 @@ Acesse em: `http://localhost:5173`
 1. Em **Settings → Environment Variables**, crie `OPENWEATHERMAP_API_KEY` e `UNSPLASH_API_KEY` (sem `VITE_`).
 2. **Apague** as antigas `VITE_OPENWEATHERMAP_API_KEY` e `VITE_UNSPLASH_API_KEY`.
 3. Gere chaves novas nos painéis dos serviços (as antigas ficaram expostas) e faça um novo deploy.
+4. (Opcional) `RATE_LIMIT_PER_MINUTE` ajusta o limite do proxy e `OPENWEATHERMAP_ONECALL=true` liga os alertas oficiais.
+
+### Alertas oficiais (opcional)
+
+Os avisos práticos (chuva forte, vento, calor…) são calculados a partir da previsão e funcionam sempre. Os **alertas oficiais** dos órgãos de meteorologia usam a API *One Call 3.0*, que exige assinar o plano **"One Call by Call"** da OpenWeatherMap (1.000 chamadas/dia grátis, mas pede cartão). Depois de assinar, defina `OPENWEATHERMAP_ONECALL=true` no servidor. Sem isso, o proxy responde "sem alertas" sem chamar a API.
+
+### Integração contínua
+
+O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) roda a cada push e pull request: lint, testes, build (que inclui a checagem de tipos) e uma conferência de que nenhuma chave foi parar no bundle, além de auditoria de dependências. O Dependabot sugere atualizações semanais.
 
 ---
 
@@ -127,7 +138,7 @@ Quando o local não veio do GPS, o app avisa e oferece **"Usar minha localizaç�
 
 - **As chaves de API nunca chegam ao navegador.** Todas as chamadas à OpenWeatherMap e ao Unsplash (inclusive os tiles do mapa) passam por um proxy serverless ([`api/proxy.ts`](api/proxy.ts)), que guarda as chaves em variáveis de ambiente do servidor — **sem** o prefixo `VITE_`, que embutiria a chave no JavaScript público.
 - O proxy usa *allowlist* (só serviços, camadas e parâmetros previstos), valida cada entrada, aceita apenas chamadas do próprio site, não expõe erros do serviço externo e responde com cache na borda (também reduz o consumo da cota das APIs).
-- Como o proxy é público, ainda vale configurar **limite de requisições** (Vercel → Firewall → Rate Limiting) e, nos painéis da OpenWeatherMap/Unsplash, alertas de uso.
+- **Limite de requisições por IP** no próprio proxy (60/min; tiles de mapa, 10x mais), com resposta `429` e `Retry-After`. O contador fica na memória de cada instância (proteção de melhor esforço); para um limite global e rigoroso, adicione também uma regra em **Vercel → Firewall → Rate Limiting** e, nos painéis da OpenWeatherMap/Unsplash, alertas de uso.
 - Dados guardados no navegador (`localStorage`): preferências, histórico de buscas, último clima exibido e a última posição **arredondada** — nenhum dado é enviado a servidores próprios.
 - A geolocalização só é usada com **consentimento do usuário**; coordenadas enviadas às APIs são arredondadas (~110 m).
 - Texto digitado é validado e **codificado** antes de entrar nas URLs.
@@ -139,10 +150,11 @@ Quando o local não veio do GPS, o app avisa e oferece **"Usar minha localizaç�
 api/
 └── proxy.ts     # proxy serverless: chaves de API só no servidor
 src/
+├── i18n/        # textos em pt/en/es (com teste de paridade) e hook useI18n
 ├── services/    # http (timeout/cancelamento/retry), weatherApi, imageApi, geolocation, ipLocation, locationResolver
 ├── store/       # Zustand: dados, histórico e persistência validada (com migração de versões)
 ├── hooks/       # useDateTime, useVisualTheme, useAutoRefresh, useVoiceSearch, ...
-├── utils/       # funções puras e testadas: fuso horário, fase da lua, qualidade do ar, busca
+├── utils/       # funções puras e testadas: fuso horário, fase da lua, qualidade do ar, busca, unidades, alertas
 ├── components/  # interface (gráfico e mapa carregam sob demanda)
 └── pwa/         # registro do service worker e aviso de nova versão
 ```

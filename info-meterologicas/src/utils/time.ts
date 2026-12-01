@@ -7,6 +7,7 @@
  * Isso também evita qualquer interferência do horário de verão da máquina do usuário.
  */
 
+import { translate, type Language } from '../i18n/translate';
 import { capitalize } from './text';
 
 const MS_PER_SECOND = 1000;
@@ -16,8 +17,8 @@ export const toCityDate = (unixSeconds: number, tzOffsetSeconds = 0): Date =>
     new Date((unixSeconds + tzOffsetSeconds) * MS_PER_SECOND);
 
 /** "14:30" no fuso da cidade. */
-export const formatCityTime = (unixSeconds: number, tzOffsetSeconds = 0): string =>
-    toCityDate(unixSeconds, tzOffsetSeconds).toLocaleTimeString('pt-BR', {
+export const formatCityTime = (unixSeconds: number, tzOffsetSeconds = 0, locale = 'pt-BR'): string =>
+    toCityDate(unixSeconds, tzOffsetSeconds).toLocaleTimeString(locale, {
         hour: '2-digit',
         minute: '2-digit',
         hourCycle: 'h23',
@@ -25,9 +26,9 @@ export const formatCityTime = (unixSeconds: number, tzOffsetSeconds = 0): string
     });
 
 /** "Segunda-feira, 30 de novembro de 2026" no fuso da cidade. */
-export const formatCityLongDate = (unixSeconds: number, tzOffsetSeconds = 0): string =>
+export const formatCityLongDate = (unixSeconds: number, tzOffsetSeconds = 0, locale = 'pt-BR'): string =>
     capitalize(
-        toCityDate(unixSeconds, tzOffsetSeconds).toLocaleDateString('pt-BR', {
+        toCityDate(unixSeconds, tzOffsetSeconds).toLocaleDateString(locale, {
             weekday: 'long',
             day: 'numeric',
             month: 'long',
@@ -41,10 +42,11 @@ export const formatCityWeekday = (
     unixSeconds: number,
     tzOffsetSeconds = 0,
     style: 'short' | 'long' = 'short',
+    locale = 'pt-BR',
 ): string =>
     capitalize(
         toCityDate(unixSeconds, tzOffsetSeconds)
-            .toLocaleDateString('pt-BR', { weekday: style, timeZone: 'UTC' })
+            .toLocaleDateString(locale, { weekday: style, timeZone: 'UTC' })
             .replace('.', ''),
     );
 
@@ -73,13 +75,13 @@ export const formatDuration = (totalSeconds: number): string => {
     return hours > 0 ? `${hours}h ${String(minutes).padStart(2, '0')}min` : `${minutes}min`;
 };
 
-/** "agora mesmo", "há 5 min", "há 2 h", "há 3 dias". */
-export const formatAge = (elapsedMs: number): string => {
+/** "agora mesmo", "há 5 min", "há 2 h", "há 3 dias" (no idioma escolhido). */
+export const formatAge = (elapsedMs: number, language: Language = 'pt'): string => {
     const minutes = Math.floor(Math.max(0, elapsedMs) / 60_000);
-    if (minutes < 1) return 'agora mesmo';
-    if (minutes < 60) return `há ${minutes} min`;
+    if (minutes < 1) return translate(language, 'age.now');
+    if (minutes < 60) return translate(language, 'age.minutes', { n: minutes });
     const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `há ${hours} h`;
+    if (hours < 24) return translate(language, 'age.hours', { n: hours });
     const days = Math.floor(hours / 24);
-    return `há ${days} ${days === 1 ? 'dia' : 'dias'}`;
+    return translate(language, days === 1 ? 'age.day' : 'age.days', { n: days });
 };
