@@ -1,4 +1,65 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+/* A Web Speech API ainda não faz parte das definições de tipos do TypeScript (lib.dom).
+   Declaramos só o que usamos, em vez de recorrer a `any`. */
+interface SpeechRecognitionAlternativeLike {
+    readonly transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+    readonly isFinal: boolean;
+    readonly length: number;
+    readonly [index: number]: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+    readonly resultIndex: number;
+    readonly results: {
+        readonly length: number;
+        readonly [index: number]: SpeechRecognitionResultLike;
+    };
+}
+
+interface SpeechRecognitionErrorEventLike {
+    readonly error: string;
+}
+
+interface SpeechRecognitionLike {
+    lang: string;
+    continuous: boolean;
+    interimResults: boolean;
+    onstart: (() => void) | null;
+    onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+    onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
+    onend: (() => void) | null;
+    start(): void;
+    stop(): void;
+    abort(): void;
+}
+
+type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
+
+const getRecognitionConstructor = (): SpeechRecognitionConstructor | null => {
+    if (typeof window === 'undefined') return null;
+    const scope = window as unknown as {
+        SpeechRecognition?: SpeechRecognitionConstructor;
+        webkitSpeechRecognition?: SpeechRecognitionConstructor;
+    };
+    return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
+};
+
+const unsupportedMessage = (): string =>
+    navigator.userAgent.toLowerCase().includes('firefox')
+        ? 'O Firefox não suporta Pesquisa por Voz nativamente. Tente usar Chrome ou Edge.'
+        : 'Seu navegador não suporta reconhecimento de voz.';
+
+const ERROR_MESSAGES: Record<string, string> = {
+    'no-speech': 'Nenhuma fala detectada. Tente novamente.',
+    'not-allowed': 'Permissão de microfone negada. Libere o microfone nas configurações do navegador.',
+    'service-not-allowed': 'Permissão de microfone negada. Libere o microfone nas configurações do navegador.',
+    'audio-capture': 'Nenhum microfone foi encontrado.',
+    'network': 'Sem conexão com o serviço de reconhecimento de voz.',
+};
 
 interface UseVoiceSearchProps {
     onResult: (transcript: string) => void;
@@ -6,134 +67,107 @@ interface UseVoiceSearchProps {
 }
 
 interface UseVoiceSearchReturn {
+    isSupported: boolean;
     isListening: boolean;
     transcript: string;
-    startListening: () => void;
+    /** Encerra a captação e ENTREGA o que foi ouvido até agora. */
     stopListening: () => void;
+    /** Encerra a captação e DESCARTA o que foi ouvido (botão "Cancelar"). */
+    cancelListening: () => void;
+    startListening: () => void;
     error: string | null;
-}
-
-interface IWindow extends Window {
-    webkitSpeechRecognition: any;
-    SpeechRecognition: any;
 }
 
 const useVoiceSearch = ({ onResult, onError }: UseVoiceSearchProps): UseVoiceSearchReturn => {
     const [isListening, setIsListening] = useState(false);
     const [transcript, setTranscript] = useState('');
-    const [error, setError] = useState<string | null>(null);
-    const recognitionRef = useRef<any>(null);
+    const [runtimeError, setRuntimeError] = useState<string | null>(null);
+    const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
-    // Use refs for callbacks to avoid re-initializing recognition when they change
+    // Os callbacks ficam em refs para o reconhecimento não ser recriado quando eles mudam.
     const onResultRef = useRef(onResult);
     const onErrorRef = useRef(onError);
-
     useEffect(() => {
         onResultRef.current = onResult;
         onErrorRef.current = onError;
     }, [onResult, onError]);
 
+    const isSupported = useMemo(() => getRecognitionConstructor() !== null, []);
+    const error = runtimeError ?? (isSupported ? null : unsupportedMessage());
+
     useEffect(() => {
-        const { webkitSpeechRecognition, SpeechRecognition } = window as unknown as IWindow;
-        const SpeechRecognitionApi = SpeechRecognition || webkitSpeechRecognition;
+        const Recognition = getRecognitionConstructor();
+        if (!Recognition) return;
 
-        if (!SpeechRecognitionApi) {
-            const isFirefox = navigator.userAgent.toLowerCase().includes('firefox');
-            const msg = isFirefox
-                ? "O Firefox não suporta Pesquisa por Voz nativamente. Tente usar Chrome ou Edge."
-                : "Seu navegador não suporta reconhecimento de voz.";
-            setError(msg);
-            return;
-        }
-
-        const recognition = new SpeechRecognitionApi();
-        recognition.continuous = false; // Stop after one result
-        recognition.interimResults = true; // Show results as they are spoken
-        recognition.lang = navigator.language || 'pt-BR'; // Use browser's language
+        const recognition = new Recognition();
+        recognition.continuous = false;
+        recognition.interimResults = true;
+        recognition.lang = navigator.language || 'pt-BR';
 
         recognition.onstart = () => {
             setIsListening(true);
-            setError(null);
+            setRuntimeError(null);
             setTranscript('');
         };
 
-        recognition.onresult = (event: any) => {
-            let interimTranscript = '';
-            let finalTranscript = '';
-
-            for (let i = event.resultIndex; i < event.results.length; ++i) {
-                if (event.results[i].isFinal) {
-                    finalTranscript += event.results[i][0].transcript;
-                } else {
-                    interimTranscript += event.results[i][0].transcript;
-                }
+        recognition.onresult = (event) => {
+            let interim = '';
+            let final = '';
+            for (let index = event.resultIndex; index < event.results.length; index += 1) {
+                const result = event.results[index];
+                const text = result[0]?.transcript ?? '';
+                if (result.isFinal) final += text;
+                else interim += text;
             }
 
-            const currentTranscript = finalTranscript || interimTranscript;
-            setTranscript(currentTranscript);
-
-            if (finalTranscript) {
-                onResultRef.current(finalTranscript);
-            }
+            setTranscript(final || interim);
+            if (final.trim()) onResultRef.current(final.trim());
         };
 
-        recognition.onerror = (event: any) => {
-            console.error("Speech recognition error", event.error);
-            let errorMessage = 'Erro ao reconhecer áudio.';
-            if (event.error === 'no-speech') {
-                errorMessage = 'Nenhuma fala detectada.';
-            } else if (event.error === 'not-allowed') {
-                errorMessage = 'Permissão de microfone negada.';
-            }
+        recognition.onerror = (event) => {
+            // "aborted" é o cancelamento feito pelo próprio usuário: não é um erro.
+            if (event.error === 'aborted') return;
 
-            setError(errorMessage);
-            if (onErrorRef.current) onErrorRef.current(errorMessage);
+            const message = ERROR_MESSAGES[event.error] ?? 'Erro ao reconhecer áudio.';
+            setRuntimeError(message);
             setIsListening(false);
+            onErrorRef.current?.(message);
         };
 
-        recognition.onend = () => {
-            setIsListening(false);
-        };
+        recognition.onend = () => setIsListening(false);
 
         recognitionRef.current = recognition;
 
         return () => {
-            if (recognitionRef.current) {
-                recognitionRef.current.stop();
-            }
+            recognition.onstart = null;
+            recognition.onresult = null;
+            recognition.onerror = null;
+            recognition.onend = null;
+            recognition.abort();
+            recognitionRef.current = null;
         };
-    }, []); // Only initialize once
+    }, []);
 
     const startListening = useCallback(() => {
-        setIsListening(false);
-        setError(null);
+        setRuntimeError(null);
         setTranscript('');
-
-        if (recognitionRef.current) {
-            try {
-                recognitionRef.current.start();
-            } catch (e) {
-                console.error("Error starting recognition:", e);
-                // If already started, it might throw, so we catch it
-            }
-        } else {
-            setError("Reconhecimento de voz não suportado neste navegador.");
+        try {
+            recognitionRef.current?.start();
+        } catch {
+            // `start()` lança se o reconhecimento já estiver em andamento: pode ser ignorado.
         }
     }, []);
 
     const stopListening = useCallback(() => {
-        if (recognitionRef.current) {
-            recognitionRef.current.stop();
-        }
+        recognitionRef.current?.stop();
     }, []);
 
-    return {
-        isListening,
-        transcript,
-        startListening,
-        stopListening,
-        error
-    };
+    const cancelListening = useCallback(() => {
+        recognitionRef.current?.abort();
+        setIsListening(false);
+    }, []);
+
+    return { isSupported, isListening, transcript, startListening, stopListening, cancelListening, error };
 };
 
 export default useVoiceSearch;

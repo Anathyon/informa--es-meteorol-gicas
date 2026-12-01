@@ -1,145 +1,179 @@
 import type {
-    WeatherData,
-    ForecastItem,
-    HourlyForecastData,
-    DailyForecastData,
     AirQualityAPIResponse,
-    AirQualityData
+    AirQualityData,
+    DailyForecastData,
+    ForecastApiResponse,
+    ForecastItem,
+    ForecastResult,
+    HourlyForecastData,
+    LocationQuery,
+    WeatherData,
 } from '../types';
-
-import { OPENWEATHERMAP_API_KEY as API_KEY, UNSPLASH_API_KEY } from '../env';
-
-// URLs Base
-const BASE_URL = 'https://api.openweathermap.org/data/2.5';
-const UNSPLASH_URL = 'https://api.unsplash.com/search/photos';
+import { cityDateKey } from '../utils/time';
+import { ApiError, fetchJson, type FetchJsonOptions } from './http';
 
 /**
- * Busca a imagem de fundo baseada na cidade usando a API do Unsplash.
- * @param query Nome da cidade ou termo de busca.
- * @returns URL da imagem ou null se não encontrar.
+ * As chamadas passam pelo proxy serverless (`api/proxy.ts`), que guarda as chaves no servidor:
+ * o navegador nunca vê a chave da OpenWeatherMap.
  */
-export const fetchUnsplashImage = async (query: string): Promise<string | null> => {
-    if (!UNSPLASH_API_KEY) {
-        console.error('Chave de API do Unsplash não encontrada.');
-        return null;
+const PROXY_URL = '/api/proxy';
+
+/** A API gratuita entrega intervalos de 3 h: 8 itens = próximas 24 horas. */
+export const HOURLY_SLOTS = 8;
+
+/** Três casas decimais (~110 m) bastam para o clima e evitam enviar a posição exata do usuário. */
+const roundCoordinate = (value: number): number => Math.round(value * 1000) / 1000;
+
+const locationParams = (query: LocationQuery): Record<string, string | number> =>
+    'city' in query
+        ? { q: query.city }
+        : { lat: roundCoordinate(query.lat), lon: roundCoordinate(query.lon) };
+
+/**
+ * Monta a URL do proxy com `URLSearchParams`, que codifica corretamente nomes com espaço,
+ * acento, `&`, `#` etc. (nunca concatenamos texto do usuário diretamente na URL).
+ */
+const buildUrl = (service: 'weather' | 'forecast' | 'air' | 'geocode', params: Record<string, string | number>): string => {
+    const search = new URLSearchParams({ service });
+    Object.entries(params).forEach(([key, value]) => search.set(key, String(value)));
+    return `${PROXY_URL}?${search}`;
+};
+
+/** Busca o clima atual por nome de cidade ou coordenadas. */
+export const fetchCurrentWeather = async (
+    query: LocationQuery,
+    options?: FetchJsonOptions,
+): Promise<WeatherData> => {
+    const url = buildUrl('weather', locationParams(query));
+    const data = await fetchJson<WeatherData>(url, options);
+
+    if (!data?.main || !Array.isArray(data.weather) || data.weather.length === 0 || !data.coord) {
+        throw new ApiError('bad_response');
     }
-    const url = `${UNSPLASH_URL}?query=${query}&client_id=${UNSPLASH_API_KEY}&orientation=landscape&per_page=1`;
+    return data;
+};
+
+/**
+ * Nome do MUNICÍPIO nas coordenadas (via proxy). O `/weather` por coordenadas devolve o nome da
+ * estação meteorológica mais próxima (em Meruoca-CE, "São Cipriano", um distrito).
+ * Retorna `null` se falhar: quem chama mantém o nome original.
+ */
+export const fetchPlaceName = async (lat: number, lon: number, options?: FetchJsonOptions): Promise<string | null> => {
     try {
-        const response = await fetch(url);
-        const data = await response.json();
-        if (response.ok && data.results.length > 0) {
-            return data.results[0].urls.regular;
-        } else {
-            console.error('Nenhuma imagem encontrada para a cidade.');
-            return null;
-        }
-    } catch (err) {
-        console.error('Erro ao buscar imagem no Unsplash:', err);
+        const data = await fetchJson<{ name?: unknown }>(
+            buildUrl('geocode', { lat: roundCoordinate(lat), lon: roundCoordinate(lon) }),
+            options,
+        );
+        return typeof data?.name === 'string' && data.name.trim() ? data.name.trim() : null;
+    } catch {
         return null;
     }
 };
 
-/**
- * Busca os dados meteorológicos atuais.
- * @param query Query string formatada (ex: "q=London" ou "lat=...&lon=...")
- * @returns Dados meteorológicos.
- */
-export const fetchCurrentWeather = async (query: string): Promise<WeatherData> => {
-    const response = await fetch(`${BASE_URL}/weather?${query}&appid=${API_KEY}&units=metric&lang=pt_br`);
-    if (!response.ok) {
-        if (response.status === 401) throw new Error('Chave de API inválida.');
-        throw new Error('Localização não encontrada.');
-    }
-    return response.json();
-};
+/** Próximas 24 h em intervalos de 3 h. */
+export const buildHourlyForecast = (list: ForecastItem[], limit = HOURLY_SLOTS): HourlyForecastData[] =>
+    list
+        .filter((item) => item.weather?.[0])
+        .slice(0, limit)
+        .map((item) => ({
+            dt: item.dt,
+            temp: item.main.temp,
+            feelsLike: item.main.feels_like ?? item.main.temp,
+            icon: item.weather[0].icon,
+            description: item.weather[0].description,
+            pop: Math.round((item.pop ?? 0) * 100),
+        }));
+
+interface DayAccumulator {
+    dt: number;
+    min: number;
+    max: number;
+    pop: number;
+    icons: Map<string, { count: number; description: string }>;
+}
 
 /**
- * Busca a previsão do tempo (5 dias / 3 horas).
- * @param cityName Nome da cidade.
- * @returns Lista de previsões horárias formatadas.
+ * Agrega os intervalos de 3 h em previsão diária.
+ *
+ * - Os dias são separados pelo fuso da CIDADE (e não pelo do navegador).
+ * - O ícone do dia é o mais frequente, sempre na variante diurna.
  */
-/**
- * Processa a lista de previsões de 3h para obter uma previsão diária agregada.
- * Calcula temperatura mínima e máxima para cada dia e escolhe o ícone mais frequente.
- */
-const processDailyForecast = (list: ForecastItem[]): DailyForecastData[] => {
-    const dailyMap = new Map<string, { min: number; max: number; icons: string[] }>();
+export const buildDailyForecast = (list: ForecastItem[], tzOffsetSeconds = 0): DailyForecastData[] => {
+    const days = new Map<string, DayAccumulator>();
 
-    list.forEach(item => {
-        const date = new Date(item.dt * 1000).toLocaleDateString('pt-BR', { weekday: 'short' });
+    for (const item of list) {
+        const condition = item.weather?.[0];
+        if (!condition) continue;
 
-        if (!dailyMap.has(date)) {
-            dailyMap.set(date, {
-                min: item.main.temp_min,
-                max: item.main.temp_max,
-                icons: [item.weather[0].icon]
-            });
-        } else {
-            const current = dailyMap.get(date)!;
-            current.min = Math.min(current.min, item.main.temp_min);
-            current.max = Math.max(current.max, item.main.temp_max);
-            current.icons.push(item.weather[0].icon);
+        const key = cityDateKey(item.dt, tzOffsetSeconds);
+        let day = days.get(key);
+        if (!day) {
+            day = { dt: item.dt, min: item.main.temp_min, max: item.main.temp_max, pop: 0, icons: new Map() };
+            days.set(key, day);
         }
-    });
 
-    return Array.from(dailyMap.entries()).map(([day, data]) => {
-        // Encontra o ícone mais frequente (moda)
-        const iconCounts = data.icons.reduce((acc, icon) => {
-            acc[icon] = (acc[icon] || 0) + 1;
-            return acc;
-        }, {} as Record<string, number>);
+        day.min = Math.min(day.min, item.main.temp_min);
+        day.max = Math.max(day.max, item.main.temp_max);
+        day.pop = Math.max(day.pop, item.pop ?? 0);
 
-        const mostFrequentIcon = Object.keys(iconCounts).reduce((a, b) => iconCounts[a] > iconCounts[b] ? a : b);
-
-        return {
-            day: day.charAt(0).toUpperCase() + day.slice(1), // Capitaliza o dia
-            minTemp: data.min,
-            maxTemp: data.max,
-            icon: mostFrequentIcon
-        };
-    }).slice(0, 7); // Garante no máximo 7 dias
-};
-
-/**
- * Busca a previsão do tempo completa e retorna dados horários e diários.
- * @param query Query string formatada (city ou lat/lon). *Alterado para aceitar query genérica para ser consistente*
- * @returns Objeto com previsões horárias e diárias.
- */
-export const fetchForecastData = async (query: string): Promise<{ hourly: HourlyForecastData[], daily: DailyForecastData[] }> => {
-    const response = await fetch(`${BASE_URL}/forecast?${query}&appid=${API_KEY}&units=metric&lang=pt_br`);
-    if (!response.ok) throw new Error('Erro ao buscar previsão.');
-
-    const data = await response.json();
-
-    // Previsão Horária (próximas 5 entradas = 15 horas aprx, mas mantendo 5 itens como antes)
-    const hourly: HourlyForecastData[] = data.list.slice(0, 5).map((item: ForecastItem) => ({
-        time: new Date(item.dt * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-        temp: item.main.temp,
-        icon: item.weather[0].icon,
-    }));
-
-    // Previsão Diária Agregada
-    const daily = processDailyForecast(data.list);
-
-    return { hourly, daily };
-};
-
-/**
- * Busca dados de qualidade do ar.
- * @param lat Latitude
- * @param lon Longitude
- * @returns Dados de qualidade do ar ou null.
- */
-export const fetchAirQuality = async (lat: number, lon: number): Promise<AirQualityData | null> => {
-    const response = await fetch(`${BASE_URL}/air_pollution?lat=${lat}&lon=${lon}&appid=${API_KEY}`);
-    if (!response.ok) return null;
-
-    const data: AirQualityAPIResponse = await response.json();
-    if (data.list.length > 0) {
-        return {
-            aqi: data.list[0].main.aqi,
-            components: data.list[0].components,
-        };
+        const icon = condition.icon.replace('n', 'd');
+        const seen = day.icons.get(icon);
+        day.icons.set(icon, {
+            count: (seen?.count ?? 0) + 1,
+            description: seen?.description ?? condition.description,
+        });
     }
-    return null;
+
+    return Array.from(days.entries()).map(([dateKey, day]) => {
+        let icon = '01d';
+        let description = '';
+        let best = 0;
+        day.icons.forEach((info, code) => {
+            if (info.count > best) {
+                best = info.count;
+                icon = code;
+                description = info.description;
+            }
+        });
+
+        return {
+            dt: day.dt,
+            dateKey,
+            minTemp: day.min,
+            maxTemp: day.max,
+            icon,
+            description,
+            pop: Math.round(day.pop * 100),
+        };
+    });
+};
+
+/** Previsão por hora (24 h) e por dia, já no formato usado pela interface. */
+export const fetchForecastData = async (
+    query: LocationQuery,
+    options?: FetchJsonOptions,
+): Promise<ForecastResult> => {
+    const url = buildUrl('forecast', locationParams(query));
+    const data = await fetchJson<ForecastApiResponse>(url, options);
+
+    if (!Array.isArray(data?.list)) throw new ApiError('bad_response');
+
+    return {
+        hourly: buildHourlyForecast(data.list),
+        daily: buildDailyForecast(data.list, data.city?.timezone ?? 0),
+    };
+};
+
+/** Qualidade do ar; `null` quando a API não tem medição para o local. */
+export const fetchAirQuality = async (
+    lat: number,
+    lon: number,
+    options?: FetchJsonOptions,
+): Promise<AirQualityData | null> => {
+    const url = buildUrl('air', { lat: roundCoordinate(lat), lon: roundCoordinate(lon) });
+    const data = await fetchJson<AirQualityAPIResponse>(url, options);
+
+    const first = data?.list?.[0];
+    if (!first) return null;
+    return { aqi: first.main.aqi, components: first.components };
 };

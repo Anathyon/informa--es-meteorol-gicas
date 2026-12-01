@@ -1,40 +1,28 @@
-import { useState, useEffect } from 'react';
+import { useNow } from './useNow';
+
+const pad = (value: number): string => String(value).padStart(2, '0');
 
 /**
- * Hook to get the current time updated every second.
- * Supports a timezone offset in seconds from UTC.
- * @param timezoneOffset - Offset in seconds relative to UTC (from OpenWeatherMap API).
+ * Hora atual atualizada a cada segundo.
+ *
+ * @param timezoneOffset Deslocamento do fuso do local pesquisado, em segundos em relação
+ *   ao UTC (campo `timezone` da OpenWeatherMap). Sem ele, usa o relógio do dispositivo.
+ *
+ * A hora é lida em UTC a partir de um instante deslocado, o que a torna imune ao
+ * horário de verão (ou qualquer ajuste) do fuso do navegador.
  */
 export const useDateTime = (timezoneOffset?: number) => {
-    const [hours, setHours] = useState<string>('00');
-    const [minutes, setMinutes] = useState<string>('00');
-    const [seconds, setSeconds] = useState<string>('00');
+    const now = useNow(1000);
 
-    useEffect(() => {
-        const updateTime = () => {
-            const now = new Date();
+    const offsetMs =
+        timezoneOffset === undefined
+            ? -new Date(now).getTimezoneOffset() * 60_000
+            : timezoneOffset * 1000;
+    const wallClock = new Date(now + offsetMs);
 
-            let localTime: Date;
-
-            if (timezoneOffset !== undefined) {
-                // Get UTC time by subtracting local machine offset
-                const utc = now.getTime() + (now.getTimezoneOffset() * 60000);
-                // Apply the target timezone offset (in seconds)
-                localTime = new Date(utc + (1000 * timezoneOffset));
-            } else {
-                localTime = now;
-            }
-
-            setHours(String(localTime.getHours()).padStart(2, '0'));
-            setMinutes(String(localTime.getMinutes()).padStart(2, '0'));
-            setSeconds(String(localTime.getSeconds()).padStart(2, '0'));
-        };
-
-        updateTime(); // Initial call
-        const timer = setInterval(updateTime, 1000);
-
-        return () => clearInterval(timer);
-    }, [timezoneOffset]);
-
-    return { hours, minutes, seconds };
+    return {
+        hours: pad(wallClock.getUTCHours()),
+        minutes: pad(wallClock.getUTCMinutes()),
+        seconds: pad(wallClock.getUTCSeconds()),
+    };
 };

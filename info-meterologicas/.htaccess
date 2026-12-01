@@ -55,6 +55,11 @@
         Header set Cache-Control "public, max-age=31536000"
     </FilesMatch>
     
+    # O service worker precisa ser sempre revalidado para que novas versões cheguem aos usuários
+    <FilesMatch "^(sw\.js|manifest\.json)$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+
     # Sem cache para HTML
     <FilesMatch "\.(html|htm)$">
         Header set Cache-Control "no-cache, no-store, must-revalidate"
@@ -79,12 +84,14 @@
     Header always set X-Content-Type-Options nosniff
     Header always set X-XSS-Protection "1; mode=block"
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
-    Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+    # geolocation/microphone liberados para o próprio site: o app usa localização e pesquisa por voz.
+    # (A versão anterior, "geolocation=()", BLOQUEAVA ambos por completo.)
+    Header always set Permissions-Policy "geolocation=(self), microphone=(self), camera=()"
 </IfModule>
 
 # Content Security Policy básico
 <IfModule mod_headers.c>
-    Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://api.openweathermap.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: http:; connect-src 'self' https://api.openweathermap.org; frame-src 'none';"
+    Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://api.openweathermap.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: http:; connect-src 'self' https://api.openweathermap.org https://api.unsplash.com https://ipwho.is https://get.geojs.io; frame-src 'none';"
 </IfModule>
 
 # Bloquear bots maliciosos
@@ -100,13 +107,15 @@
     RewriteRule .* - [F]
 </IfModule>
 
-# Prevenir hotlinking de imagens
-<IfModule mod_rewrite.c>
-    RewriteEngine on
-    RewriteCond %{HTTP_REFERER} !^$
-    RewriteCond %{HTTP_REFERER} !^https?://(www\.)?seu-dominio\.com [NC]
-    RewriteRule \.(jpg|jpeg|png|gif|svg)$ - [F]
-</IfModule>
+# Prevenção de hotlinking DESATIVADA: o domínio era o texto de exemplo "seu-dominio.com", o que
+# fazia o servidor responder 403 para TODAS as imagens do próprio site. Para reativar, troque pelo
+# seu domínio real:
+# <IfModule mod_rewrite.c>
+#     RewriteEngine on
+#     RewriteCond %{HTTP_REFERER} !^$
+#     RewriteCond %{HTTP_REFERER} !^https?://(www\.)?SEU-DOMINIO-REAL\.com [NC]
+#     RewriteRule \.(jpg|jpeg|png|gif|svg)$ - [F]
+# </IfModule>
 
 # Limitar tamanho de upload
 LimitRequestBody 10485760

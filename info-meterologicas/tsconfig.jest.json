@@ -4,6 +4,5 @@
     "verbatimModuleSyntax": false,
     "esModuleInterop": true,
     "module": "esnext"
-  },
-  "exclude": ["src/env.ts"]
+  }
 }

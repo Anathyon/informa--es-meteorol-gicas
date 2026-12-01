@@ -1,25 +1,29 @@
 {
-    "short_name": "WeatherApp",
+    "id": "/",
     "name": "Informações Meteorológicas",
+    "short_name": "Clima",
+    "description": "Clima atual, previsão, qualidade do ar, mapa, ciclo solar e fases da lua para qualquer lugar do mundo.",
+    "lang": "pt-BR",
+    "dir": "ltr",
+    "start_url": "/",
+    "scope": "/",
+    "display": "standalone",
+    "orientation": "any",
+    "categories": ["weather", "utilities"],
+    "theme_color": "#0a0f24",
+    "background_color": "#0a0f24",
     "icons": [
         {
-            "src": "favicon.ico",
-            "sizes": "64x64 32x32 24x24 16x16",
-            "type": "image/x-icon"
+            "src": "/pwa-icon-192.png",
+            "type": "image/png",
+            "sizes": "192x192",
+            "purpose": "any"
         },
         {
-            "src": "pwa-icon-192.png",
+            "src": "/pwa-icon-512.png",
             "type": "image/png",
-            "sizes": "192x192"
-        },
-        {
-            "src": "pwa-icon-512.png",
-            "type": "image/png",
-            "sizes": "512x512"
+            "sizes": "512x512",
+            "purpose": "any"
         }
-    ],
-    "start_url": ".",
-    "display": "standalone",
-    "theme_color": "#000000",
-    "background_color": "#ffffff"
+    ]
 }

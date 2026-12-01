@@ -1,386 +1,294 @@
-/* eslint-disable no-irregular-whitespace */
-import React, { useState, useEffect } from 'react';
-import ReactCountryFlag from "react-country-flag";
-import { Button } from 'react-bootstrap';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 
-// Components
-import HistoryModal from './HistoryModal';
+import { useWeatherStore } from '../store/weatherStore';
+import useVoiceSearch from '../hooks/useVoiceSearch';
+import { useAutoRefresh } from '../hooks/useAutoRefresh';
+import { useGeolocationPermission } from '../hooks/useGeolocationPermission';
+import { useNow } from '../hooks/useNow';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { useVisualTheme } from '../hooks/useVisualTheme';
+import { cleanSpokenQuery } from '../utils/search';
+import { getTodayRange } from '../utils/weather';
+import type { HistoryEntry } from '../types';
+
+import AirQuality from './AirQuality';
+import AppFooter from './AppFooter';
+import BackgroundPhoto from './BackgroundPhoto';
 import ConfigModal from './ConfigModal';
+import CurrentWeather from './CurrentWeather';
+import DailyForecast from './DailyForecast';
+import ErrorState from './ErrorState';
+import HistoryModal from './HistoryModal';
+import HourlyForecast from './HourlyForecast';
+import LazyOnView from './LazyOnView';
+import MoonPhase from './MoonPhase';
+import Notice from './Notice';
+import SearchBar from './SearchBar';
+import { CardSkeleton, DashboardSkeleton } from './Skeleton';
+import SolarCycle from './SolarCycle';
 import VoiceSearchModal from './VoiceSearchModal';
 import WeatherDetails from './WeatherDetails';
-import WeatherForecast from './WeatherForecast';
-import InteractiveMap from './InteractiveMap';
-import Clock from './Clock';
-import TemperatureChart from './TemperatureChart';
-import SolarCycle from './SolarCycle';
-import MoonPhase from './MoonPhase';
 
-// Store
-import { useWeatherStore } from '../store/weatherStore';
-
-// Hooks
-import useVoiceSearch from '../hooks/useVoiceSearch';
-
-// Utils
-import { BRAZILIAN_CAPITALS } from '../constants/cities';
-
-// Styles
-import '../styles/index.css';
+// Pesadas e abaixo da dobra: só são baixadas quando o usuário rola até elas.
+const TemperatureChart = lazy(() => import('./TemperatureChart'));
+const InteractiveMap = lazy(() => import('./InteractiveMap'));
 
 const WeatherApp: React.FC = () => {
-    // Store State and Actions
-    const { 
-        weatherData, 
-        loading, 
-        error, 
-        hourlyForecast, 
-        dailyForecast, 
-        airQuality, 
-        backgroundImageUrl, 
-        theme,
-        searchHistory,
-        isAutoUpdateEnabled,
-        fetchWeatherData,
-        clearHistory,
-        removeFromHistory
-    } = useWeatherStore();
+    const {
+        weatherData, hourlyForecast, dailyForecast, airQuality, backgroundImage, lastUpdated,
+        source, loading, error, locating, locationNotice, theme, isAutoUpdateEnabled, searchHistory,
+    } = useWeatherStore(
+        useShallow((state) => ({
+            weatherData: state.weatherData,
+            hourlyForecast: state.hourlyForecast,
+            dailyForecast: state.dailyForecast,
+            airQuality: state.airQuality,
+            backgroundImage: state.backgroundImage,
+            lastUpdated: state.lastUpdated,
+            source: state.source,
+            loading: state.loading,
+            error: state.error,
+            locating: state.locating,
+            locationNotice: state.locationNotice,
+            theme: state.theme,
+            isAutoUpdateEnabled: state.isAutoUpdateEnabled,
+            searchHistory: state.searchHistory,
+        })),
+    );
+    const {
+        initialize, searchCity, openHistoryEntry, locateUser, refresh,
+        clearHistory, removeFromHistory, dismissNotice, dismissError,
+    } = useWeatherStore(
+        useShallow((state) => ({
+            initialize: state.initialize,
+            searchCity: state.searchCity,
+            openHistoryEntry: state.openHistoryEntry,
+            locateUser: state.locateUser,
+            refresh: state.refresh,
+            clearHistory: state.clearHistory,
+            removeFromHistory: state.removeFromHistory,
+            dismissNotice: state.dismissNotice,
+            dismissError: state.dismissError,
+        })),
+    );
 
-    // Local UI State
-    const [showHistory, setShowHistory] = useState<boolean>(false);
-    const [showConfig, setShowConfig] = useState<boolean>(false);
-    const [showVoiceModal, setShowVoiceModal] = useState<boolean>(false);
-    const [citySearchInput, setCitySearchInput] = useState<string>('');
+    const [query, setQuery] = useState('');
+    const [validation, setValidation] = useState<string | null>(null);
+    const [showHistory, setShowHistory] = useState(false);
+    const [showConfig, setShowConfig] = useState(false);
+    const [showVoice, setShowVoice] = useState(false);
 
-    // Handlers
-    const openHistoryModal = () => setShowHistory(true);
-    const closeHistoryModal = () => setShowHistory(false);
-    const handleShowConfig = () => setShowConfig(true);
-    const handleCloseConfig = () => setShowConfig(false);
+    const online = useOnlineStatus();
+    const nowMs = useNow(60_000);
+    const visualTheme = useVisualTheme(theme, weatherData?.timezone);
 
-    const handleSelectCity = (city: string) => {
-        closeHistoryModal();
-        setCitySearchInput(city);
-        fetchWeatherData({ city });
+    // Ao abrir o app: procura o usuário (ou mostra os últimos dados salvos, se estiver offline).
+    useEffect(() => {
+        void initialize();
+    }, [initialize]);
+
+    useAutoRefresh(isAutoUpdateEnabled, weatherData !== null);
+
+    // Se o usuário liberar a localização nas configurações do navegador com o app aberto, usa na hora.
+    const permission = useGeolocationPermission();
+    const previousPermission = useRef(permission);
+    useEffect(() => {
+        const previous = previousPermission.current;
+        previousPermission.current = permission;
+        if (previous === 'denied' && permission === 'granted') void locateUser({ interactive: true });
+    }, [permission, locateUser]);
+
+    const handleSubmit = async () => {
+        const result = await searchCity(query);
+        setValidation(result.message ?? null);
     };
 
-    const handleSearch = (e: React.FormEvent) => {
-        e.preventDefault();
-        if (citySearchInput) {
-            fetchWeatherData({ city: citySearchInput });
-        }
+    const handleQueryChange = (value: string) => {
+        setQuery(value);
+        if (validation) setValidation(null);
     };
 
-    const handleLocationClick = () => {
-        if (navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(
-                (position) => {
-                    const { latitude, longitude } = position.coords;
-                    fetchWeatherData({ lat: latitude, lon: longitude });
-                    setCitySearchInput('');
-                },
-                (error) => {
-                    console.error("Erro ao obter localização:", error);
-                    alert("Não foi possível obter sua localização. Verifique se as permissões estão ativadas.");
-                }
-            );
-        } else {
-            alert("Seu navegador não suporta geolocalização.");
-        }
+    const handleLocate = useCallback(() => {
+        setQuery('');
+        setValidation(null);
+        void locateUser({ interactive: true });
+    }, [locateUser]);
+
+    const handleSelectHistory = (entry: HistoryEntry) => {
+        setShowHistory(false);
+        setQuery(entry.name);
+        setValidation(null);
+        void openHistoryEntry(entry);
     };
 
-    // Voice Search Handler
-    const handleVoiceResult = React.useCallback((transcript: string) => {
-        // Strip punctuation (optional, but good for search)
-        const cleanTranscript = transcript.replace(/[.,/#!$%^&*;:{}=\-_`~()]/g, "");
-        setCitySearchInput(cleanTranscript);
-        setShowVoiceModal(false);
-        fetchWeatherData({ city: cleanTranscript });
-    }, [fetchWeatherData]);
+    const handleVoiceResult = useCallback(
+        (transcript: string) => {
+            const cleaned = cleanSpokenQuery(transcript);
+            setQuery(cleaned);
+            setShowVoice(false);
+            void searchCity(cleaned).then((result) => setValidation(result.message ?? null));
+        },
+        [searchCity],
+    );
 
-    const handleVoiceError = React.useCallback((err: string) => {
-        console.error("Voice search error:", err);
-    }, []);
-
-    const { 
-        isListening, 
-        transcript, 
-        startListening, 
-        stopListening, 
-        error: voiceError 
-    } = useVoiceSearch({
+    const { transcript, isListening, error: voiceError, startListening, cancelListening } = useVoiceSearch({
         onResult: handleVoiceResult,
-        onError: handleVoiceError
     });
 
-    const handleVoiceClick = () => {
-        setShowVoiceModal(true);
+    const openVoice = () => {
+        setShowVoice(true);
         startListening();
     };
-
-    const handleCloseVoiceModal = () => {
-        stopListening();
-        setShowVoiceModal(false);
+    const closeVoice = () => {
+        cancelListening();
+        setShowVoice(false);
     };
 
-    // Auto Update Effect
-    // Checks every 15 minutes if auto-update is enabled and refreshes data
-    useEffect(() => {
-        let intervalId: NodeJS.Timeout;
-        
-        if (isAutoUpdateEnabled && weatherData) {
-            console.log("Auto-update enabled. Scheduled for 15 minutes.");
-            intervalId = setInterval(() => {
-                 console.log("Triggering auto-update...");
-                 // Re-fetch using current coordinates to get latest data
-                 fetchWeatherData({ lat: weatherData.coord.lat, lon: weatherData.coord.lon });
-            }, 15 * 60 * 1000); // 15 minutes
-        }
-
-        return () => {
-             if (intervalId) clearInterval(intervalId);
-        };
-    }, [isAutoUpdateEnabled, weatherData, fetchWeatherData]);
-
-    // Initial Load (Geolocation)
-    // Tries to get user location immediately on mount
-    useEffect(() => {
-        // If we already have data, don't trigger automatic fetch again 
-        // (e.g. if returning from another page/modal state)
-        if (weatherData) return;
-
-        const handleSuccess = (position: GeolocationPosition) => {
-            const { latitude, longitude } = position.coords;
-            console.log("Localização obtida com sucesso:", latitude, longitude);
-            fetchWeatherData({ lat: latitude, lon: longitude });
-        };
-
-        const handleError = (error: GeolocationPositionError) => {
-            console.warn("Erro ou permissão negada para localização:", error.message);
-            // Fallback to a random capital if geolocation is not available
-            const randomCity = BRAZILIAN_CAPITALS[Math.floor(Math.random() * BRAZILIAN_CAPITALS.length)];
-            fetchWeatherData({ city: randomCity })
-                .then(() => setCitySearchInput(randomCity))
-                .catch((err) => console.error("Erro no fallback de cidade:", err));
-        };
-
-        if (navigator.geolocation) {
-            // Options for high accuracy and timeout
-            navigator.geolocation.getCurrentPosition(handleSuccess, handleError, {
-                enableHighAccuracy: true,
-                timeout: 5000,
-                maximumAge: 0
-            });
-        } else {
-            handleError({ code: 0, message: "Geolocalização não suportada", PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 } as GeolocationPositionError);
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []); // Run only on mount
-
-    // Helpers para UI de Qualidade do Ar
-    const aqiDescription = (aqi: number): string => {
-        const descriptions = ['Boa', 'Razoável', 'Moderada', 'Pobre', 'Muito Pobre'];
-        return descriptions[aqi - 1] || 'N/A';
+    const handleRetry = () => {
+        if (weatherData) void refresh();
+        else void locateUser({ interactive: false });
     };
 
-    const getAqiColor = (aqi: number): string => {
-        const colors = ['green', 'yellow', 'orange', 'red', 'purple'];
-        return colors[aqi - 1] || 'gray';
-    };
-
-    const getTextColorByAqi = (aqi: number): string => aqi <= 2 ? 'black' : 'white';
-
-    const formatarData = (timestamp: number): string => {
-        const data = new Date(timestamp * 1000);
-        const options: Intl.DateTimeFormatOptions = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
-        return data.toLocaleDateString('pt-BR', options);
-    };
-
-    // Resolvendo tema visual para o CSS
-    const getVisualTheme = () => {
-        if (theme !== 'automatico') return theme;
-        const hour = new Date().getHours();
-        if (hour >= 6 && hour < 12) return 'manha';
-        if (hour >= 12 && hour < 18) return 'tarde';
-        return 'noite';
-    };
-
-    const visualTheme = getVisualTheme();
+    const bootstrapping = weatherData === null && error === null;
 
     return (
-        <div
-            className={`weather-container ${visualTheme}`}
-            style={{
-                backgroundImage: backgroundImageUrl ? `url(${backgroundImageUrl})` : 'linear-gradient(to top, #6a85b6 0%, #bac8e0 100%)',
-                backgroundSize: 'cover',
-                backgroundPosition: 'center',
-                backgroundAttachment: 'fixed',
-            }}
-        >
-            <i className="bi bi-gear-fill gear-icon" onClick={handleShowConfig}></i>
-            <motion.div 
-                className="glass-container"
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.5 }}
-            >
-                {loading && <p>Carregando...</p>}
-                {error && <p className="text-danger">{error}</p>}
-                
-                <AnimatePresence>
-                {weatherData && (
-                    <motion.div 
-                         key="content"
-                         initial={{ opacity: 0 }}
-                         animate={{ opacity: 1 }}
-                         exit={{ opacity: 0 }}
-                         style={{ width: '100%' }}
-                    >
-                        <div className="glass-card main-weather-card">
-                            <div className="main-info">
-                                <h1>
-                                    {weatherData.name}, {weatherData.sys.country}
-                                    <ReactCountryFlag
-                                        countryCode={weatherData.sys.country}
-                                        svg
-                                        style={{ width: '2em', height: '1.5em', marginLeft: '10px' }}
-                                        title={weatherData.sys.country}
-                                    />
-                                </h1>
-                                <p>{formatarData(weatherData.dt)}</p>
-                                
-                                <Clock />
+        <div className={`app theme-${visualTheme}`}>
+            <BackgroundPhoto url={backgroundImage?.url ?? null} />
+            <div className="app__scrim" aria-hidden="true" />
 
-                                <div className="glass-temperature">
-                                    {Math.round(weatherData.main.temp)}<span className="glass-temperature-small">°C</span>
-                                    <img src={`https://openweathermap.org/img/wn/${weatherData.weather[0].icon}@2x.png`} alt="Clima" style={{ width: '80px', height: '80px', marginLeft: '20px' }} />
-                                </div>
-                            </div>
-                        </div>
+            <div className="app__shell">
+                <a className="skip-link" href="#conteudo">Pular para o conteúdo</a>
 
-                        <div className="content-grid-wrapper">
-                            <motion.div 
-                                className="glass-card details-card"
-                                whileHover={{ scale: 1.02 }}
-                                transition={{ type: "spring", stiffness: 300 }}
-                            >
-                                <h2>Detalhes do Clima</h2>
-                                <WeatherDetails data={weatherData} />
-                            </motion.div>
+                <SearchBar
+                    value={query}
+                    onChange={handleQueryChange}
+                    onSubmit={() => void handleSubmit()}
+                    onVoice={openVoice}
+                    onLocate={handleLocate}
+                    onOpenHistory={() => setShowHistory(true)}
+                    onOpenSettings={() => setShowConfig(true)}
+                    locating={locating}
+                    busy={loading}
+                    validationMessage={validation}
+                    suggestions={searchHistory.map((entry) => entry.name)}
+                />
 
-                            <div className="glass-card forecast-card">
-                                <h2>Previsão</h2>
-                                <WeatherForecast hourlyData={hourlyForecast} dailyData={dailyForecast} />
-                            </div>
-                        </div>
+                <div className="notices">
+                    {!online && <Notice tone="info" message="Você está sem internet. Mostrando os últimos dados salvos." />}
+                    {locationNotice && (
+                        <Notice
+                            tone={locationNotice.tone}
+                            message={locationNotice.message}
+                            action={locationNotice.action && { label: locationNotice.action.label, onClick: handleLocate }}
+                            onDismiss={dismissNotice}
+                        />
+                    )}
+                    {error && weatherData && (
+                        <Notice
+                            tone="error"
+                            message={error}
+                            action={{ label: 'Tentar novamente', onClick: handleRetry }}
+                            onDismiss={dismissError}
+                        />
+                    )}
+                </div>
 
-                        {/* Chart Card */}
-                        <div className="glass-card chart-card-full mb-4">
-                            <TemperatureChart data={hourlyForecast} visualTheme={visualTheme} />
-                        </div>
+                <main id="conteudo" className="dashboard" aria-busy={loading || locating}>
+                    {bootstrapping && (
+                        <DashboardSkeleton message={locating ? 'Obtendo sua localização…' : 'Carregando o clima…'} />
+                    )}
 
-                        <div className="content-grid-wrapper">
-                            <div className="glass-card">
-                                <SolarCycle 
-                                    sunrise={weatherData.sys.sunrise} 
-                                    sunset={weatherData.sys.sunset} 
+                    {!weatherData && error && (
+                        <ErrorState message={error} onRetry={handleRetry} onLocate={handleLocate} />
+                    )}
+
+                    {weatherData && (
+                        <motion.div
+                            // Uma nova cidade reinicia a animação de entrada; atualizações do mesmo local não.
+                            key={`${weatherData.coord.lat},${weatherData.coord.lon}`}
+                            className="grid"
+                            initial={{ opacity: 0, y: 14 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ duration: 0.45, ease: 'easeOut' }}
+                        >
+                            <div className="cell cell--hero">
+                                <CurrentWeather
+                                    data={weatherData}
+                                    source={source}
+                                    range={getTodayRange(weatherData, dailyForecast)}
                                 />
                             </div>
-                            <div className="glass-card">
-                                <MoonPhase />
+                            <div className="cell cell--hourly">
+                                <HourlyForecast data={hourlyForecast} timezone={weatherData.timezone} />
                             </div>
-                        </div>
-
-                        <div className="content-grid-wrapper">
-                            <div className="glass-card map-card-full">
-                                <InteractiveMap lat={weatherData.coord.lat} lon={weatherData.coord.lon} />
+                            <div className="cell cell--details">
+                                <WeatherDetails data={weatherData} />
                             </div>
-                            
-                            <div className="glass-card air-quality-card-full">
-                                <h2>Qualidade do Ar</h2>
-                                {airQuality ? (
-                                    <div className="air-quality-content-wrapper">
-                                        <div className="air-quality-left">
-                                            <div className="aqi-circle" 
-                                                style={{ 
-                                                    backgroundColor: getAqiColor(airQuality.aqi),
-                                                    color: getTextColorByAqi(airQuality.aqi)
-                                                }}
-                                            >
-                                                <span>{airQuality.aqi}</span>
-                                            </div>
-                                            <p>{aqiDescription(airQuality.aqi)}</p>
-                                        </div>
-                                        <div className="air-quality-right">
-                                            {airQuality.components && [
-                                                { name: 'PM2.5', value: airQuality.components.pm2_5.toFixed(2) },
-                                                { name: 'PM10', value: airQuality.components.pm10.toFixed(2) },
-                                                { name: 'O₃', value: airQuality.components.o3.toFixed(2) },
-                                                { name: 'CO', value: airQuality.components.co.toFixed(2) },
-                                            ].map((component, index) => (
-                                                <div key={index} className="air-quality-item">
-                                                    <span className="component-name">{component.name}</span>
-                                                    <span className="component-value">{component.value} µg/m³</span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <p>Dados de qualidade do ar indisponíveis.</p>
-                                )}
+                            <div className="cell cell--daily">
+                                <DailyForecast
+                                    data={dailyForecast}
+                                    timezone={weatherData.timezone}
+                                    now={Math.floor(nowMs / 1000)}
+                                />
                             </div>
-                        </div>
-                    </motion.div>
-                )}
-                </AnimatePresence>
+                            <div className="cell cell--chart">
+                                <LazyOnView fallback={<CardSkeleton className="skeleton--tall" />}>
+                                    <TemperatureChart
+                                        data={hourlyForecast}
+                                        timezone={weatherData.timezone}
+                                        visualTheme={visualTheme}
+                                    />
+                                </LazyOnView>
+                            </div>
+                            <div className="cell cell--air">
+                                <AirQuality data={airQuality} />
+                            </div>
+                            <div className="cell cell--solar">
+                                <SolarCycle
+                                    sunrise={weatherData.sys.sunrise}
+                                    sunset={weatherData.sys.sunset}
+                                    timezone={weatherData.timezone}
+                                />
+                            </div>
+                            <div className="cell cell--moon">
+                                <MoonPhase latitude={weatherData.coord.lat} />
+                            </div>
+                            <div className="cell cell--map">
+                                <LazyOnView fallback={<CardSkeleton className="skeleton--map" />}>
+                                    <InteractiveMap
+                                        lat={weatherData.coord.lat}
+                                        lon={weatherData.coord.lon}
+                                        name={weatherData.name}
+                                    />
+                                </LazyOnView>
+                            </div>
+                        </motion.div>
+                    )}
+                </main>
 
-                <form onSubmit={handleSearch} className="glass-search-bar mt-4">
-                    <input
-                        type="text"
-                        id="city-search"
-                        placeholder="Digite outro local..."
-                        className="glass-input"
-                        value={citySearchInput}
-                        onChange={(e) => setCitySearchInput(e.target.value)}
-                    />
-                    <div className="search-actions">
-                        <button type="button" className="glass-button" onClick={handleVoiceClick} title="Pesquisa por voz">
-                            <i className="bi bi-mic p-2"></i>
-                        </button>
-                        <button type="submit" className="glass-button">
-                            <i className="bi bi-search icon-color"></i>
-                        </button>
-                    </div>
-                </form>
-
-                <div className="d-flex justify-content-center gap-2 mt-3">
-                    <Button className="btn btn-secondary glass-btn" onClick={handleLocationClick}>
-                        <i className="bi bi-geo-alt-fill"></i> Localização Atual
-                    </Button>
-                    <Button className="btn btn-secondary glass-btn" onClick={openHistoryModal}>
-                        <i className="bi bi-clock-history"></i> Histórico
-                    </Button>
-                    <Button className="btn btn-secondary glass-btn" onClick={handleShowConfig}>
-                        <i className="bi bi-gear-fill"></i> Config
-                    </Button>
-                </div>
-            </motion.div>
+                <AppFooter
+                    image={backgroundImage}
+                    lastUpdated={lastUpdated}
+                    refreshing={loading && weatherData !== null}
+                    online={online}
+                    onRefresh={() => void refresh()}
+                />
+            </div>
 
             <HistoryModal
                 show={showHistory}
-                handleClose={closeHistoryModal}
+                handleClose={() => setShowHistory(false)}
                 history={searchHistory}
                 onClearHistory={clearHistory}
-                onSelectCity={handleSelectCity}
-                onRemoveSelected={removeFromHistory}
+                onSelect={handleSelectHistory}
+                onRemove={removeFromHistory}
             />
-            <ConfigModal 
-                show={showConfig} 
-                handleClose={handleCloseConfig} 
-            />
+            <ConfigModal show={showConfig} handleClose={() => setShowConfig(false)} />
             <VoiceSearchModal
-                show={showVoiceModal}
-                onHide={handleCloseVoiceModal}
+                show={showVoice}
+                onHide={closeVoice}
                 transcript={transcript}
                 isListening={isListening}
                 error={voiceError}

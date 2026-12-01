@@ -1,86 +1,107 @@
-import React, { useState } from 'react';
-import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
-import { Form } from 'react-bootstrap';
+ import React, { useState } from 'react';
+import L from 'leaflet';
+import { MapContainer, Marker, Popup, TileLayer } from 'react-leaflet';
+import type { IconType } from 'react-icons';
+import { BsCloudRain, BsMap, BsSpeedometer2, BsThermometerHalf, BsWind } from 'react-icons/bs';
 
-import '../styles/map.css';
+// O CSS e as imagens do Leaflet ficam neste módulo: só são baixados junto com o mapa.
+import 'leaflet/dist/leaflet.css';
+import markerIcon from 'leaflet/dist/images/marker-icon.png';
+import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
+import markerShadow from 'leaflet/dist/images/marker-shadow.png';
+
 import MapController from './MapController';
 
-/**
- * Type for available weather map layers.
- */
-type MapLayerType = 'none' | 'temp' | 'precipitation' | 'pressure' | 'wind';
+type MapLayerId = 'none' | 'temp' | 'precipitation' | 'pressure' | 'wind';
+
+interface MapLayer {
+    id: MapLayerId;
+    label: string;
+    /** Código da camada de tiles da OpenWeatherMap. */
+    code?: string;
+    icon: IconType;
+}
+
+const LAYERS: MapLayer[] = [
+    { id: 'none', label: 'Mapa', icon: BsMap },
+    { id: 'temp', label: 'Temperatura', code: 'temp_new', icon: BsThermometerHalf },
+    { id: 'precipitation', label: 'Chuva', code: 'precipitation_new', icon: BsCloudRain },
+    { id: 'pressure', label: 'Pressão', code: 'pressure_new', icon: BsSpeedometer2 },
+    { id: 'wind', label: 'Vento', code: 'wind_new', icon: BsWind },
+];
+
+// Ícone do marcador empacotado pelo Vite. Substitui o antigo remendo que apagava
+// `_getIconUrl` do Leaflet e buscava as imagens em um CDN externo.
+const markerPin = L.icon({
+    iconUrl: markerIcon,
+    iconRetinaUrl: markerIcon2x,
+    shadowUrl: markerShadow,
+    iconSize: [25, 41],
+    iconAnchor: [12, 41],
+    popupAnchor: [1, -34],
+    shadowSize: [41, 41],
+});
 
 interface InteractiveMapProps {
     lat: number;
     lon: number;
+    /** Nome do local, exibido no marcador. */
+    name?: string;
 }
 
-/**
- * InteractiveMap Component
- * Displays a Leaflet map with various weather overlays from OpenWeatherMap.
- */
-const InteractiveMap: React.FC<InteractiveMapProps> = ({ lat, lon }) => {
-    const [layerType, setLayerType] = useState<MapLayerType>('none');
-    const apiKey = import.meta.env.VITE_OPENWEATHERMAP_API_KEY;
-
-    // Map layer configuration
-    const layers = {
-        temp: { name: 'Temperatura', code: 'temp_new' },
-        precipitation: { name: 'Precipitação', code: 'precipitation_new' },
-        pressure: { name: 'Pressão', code: 'pressure_new' },
-        wind: { name: 'Vento', code: 'wind_new' }
-    };
+/** Mapa do local com camadas meteorológicas da OpenWeatherMap. */
+const InteractiveMap: React.FC<InteractiveMapProps> = ({ lat, lon, name }) => {
+    const [layerId, setLayerId] = useState<MapLayerId>('none');
+    const layer = LAYERS.find((item) => item.id === layerId);
 
     return (
-        <div className="map-wrapper">
-            <div className="d-flex justify-content-between align-items-center map-header mb-3">
-                <h2 className="m-0">Mapa Interativo</h2>
-                <div className="d-flex align-items-center gap-2">
-                    <span className="small text-white-50 d-none d-sm-inline">Camada:</span>
-                    <Form.Select 
-                        size="sm" 
-                        className="bg-dark text-white border-secondary w-auto"
-                        value={layerType}
-                        onChange={(e) => setLayerType(e.target.value as MapLayerType)}
-                        aria-label="Selecionar camada do mapa"
-                    >
-                        <option value="none">Nenhuma (Padrão)</option>
-                        <option value="temp">Temperatura</option>
-                        <option value="precipitation">Precipitação</option>
-                        <option value="pressure">Pressão</option>
-                        <option value="wind">Vento</option>
-                    </Form.Select>
+        <section className="panel map" aria-labelledby="map-title">
+            <div className="map__header">
+                <h2 id="map-title" className="panel__title">Mapa interativo</h2>
+
+                <div className="segmented" role="radiogroup" aria-label="Camada do mapa">
+                    {LAYERS.map((item) => (
+                        <label key={item.id} className="segmented__option">
+                            <input
+                                type="radio"
+                                name="map-layer"
+                                value={item.id}
+                                checked={item.id === layerId}
+                                onChange={() => setLayerId(item.id)}
+                            />
+                            <span>
+                                <item.icon aria-hidden="true" /> {item.label}
+                            </span>
+                        </label>
+                    ))}
                 </div>
             </div>
-            
-            <div className="map-container-leaflet">
+
+            <div className="map__canvas">
                 <MapContainer center={[lat, lon]} zoom={7} scrollWheelZoom={false}>
                     <MapController lat={lat} lon={lon} />
-                    
-                    {/* Base layer always present */}
+
                     <TileLayer
-                        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                     />
 
-                    {/* Weather Overlay Layer */}
-                    {layerType !== 'none' && (
+                    {layer?.code && (
                         <TileLayer
-                            key={layerType} // Force re-render when layer changes
-                            url={`https://tile.openweathermap.org/map/${layers[layerType].code}/{z}/{x}/{y}.png?appid=${apiKey}`}
-                            attribution='&copy; <a href="http://openweathermap.org">OpenWeatherMap</a>'
-                            opacity={0.65} // Balanced opacity to see base map and weather data
+                            key={layer.id}
+                            // Os tiles passam pelo proxy serverless: a chave não vai para o navegador.
+                            url={`/api/proxy?service=tile&layer=${layer.code}&z={z}&x={x}&y={y}`}
+                            attribution='&copy; <a href="https://openweathermap.org">OpenWeatherMap</a>'
+                            opacity={0.65}
                         />
                     )}
 
-                    <Marker position={[lat, lon]}>
-                        <Popup>
-                            Sua localização meteorológica.
-                        </Popup>
+                    <Marker position={[lat, lon]} icon={markerPin}>
+                        <Popup>{name || 'Local pesquisado'}</Popup>
                     </Marker>
                 </MapContainer>
             </div>
-        </div>
+        </section>
     );
 };
 

@@ -1,53 +1,126 @@
+import { buildDailyForecast, buildHourlyForecast, fetchCurrentWeather, fetchForecastData, fetchPlaceName } from './weatherApi';
+import type { ForecastItem } from '../types';
 
-import { fetchForecastData } from './weatherApi';
-// We need to mock the fetch API
-global.fetch = jest.fn();
+const mockFetch = jest.fn();
+global.fetch = mockFetch as unknown as typeof fetch;
 
-describe('weatherApi', () => {
-    beforeEach(() => {
-        (global.fetch as jest.Mock).mockClear();
+const slot = (dt: number, temp: number, min: number, max: number, icon: string, pop = 0): ForecastItem => ({
+    dt,
+    main: { temp, temp_min: min, temp_max: max },
+    weather: [{ id: 800, main: 'x', description: `desc ${icon}`, icon }],
+    pop,
+});
+
+// 2023-10-10 12:00Z, 15:00Z e 2023-10-11 12:00Z
+const LIST: ForecastItem[] = [
+    slot(1696939200, 20, 18, 22, '01d', 0.1),
+    slot(1696950000, 25, 24, 26, '01d', 0.4),
+    slot(1697025600, 22, 20, 23, '02d'),
+];
+
+beforeEach(() => mockFetch.mockReset());
+
+describe('buildDailyForecast', () => {
+    it('agrega mínima e máxima por dia', () => {
+        const days = buildDailyForecast(LIST, 0);
+        expect(days).toHaveLength(2);
+        expect(days[0]).toMatchObject({ dateKey: '2023-10-10', minTemp: 18, maxTemp: 26, pop: 40 });
+        expect(days[1]).toMatchObject({ dateKey: '2023-10-11', minTemp: 20, maxTemp: 23, pop: 0 });
     });
 
-    describe('fetchForecastData', () => {
-        it('should aggregate 3-hour forecast into daily min/max temperatures', async () => {
-            const mockResponse = {
-                list: [
-                    // Day 1: 2023-10-10 12:00 UTC (should be day 1 everywhere mostly)
-                    { dt: 1696939200, main: { temp: 20, temp_min: 18, temp_max: 22 }, weather: [{ icon: '01d' }] },
-                    // Day 1: 2023-10-10 15:00 UTC
-                    { dt: 1696950000, main: { temp: 25, temp_min: 24, temp_max: 26 }, weather: [{ icon: '01d' }] },
+    it('separa os dias pelo fuso da CIDADE, não pelo do navegador', () => {
+        // 22:00Z e 23:00Z de 10/10: em Tóquio (+9h) já é 11/10; em UTC ainda é 10/10.
+        const late = [slot(1696975200, 20, 19, 21, '01n'), slot(1696978800, 19, 18, 20, '01n')];
+        expect(buildDailyForecast(late, 0).map((d) => d.dateKey)).toEqual(['2023-10-10']);
+        expect(buildDailyForecast(late, 9 * 3600).map((d) => d.dateKey)).toEqual(['2023-10-11']);
+    });
 
-                    // Day 2: 2023-10-11 12:00 UTC
-                    { dt: 1697025600, main: { temp: 22, temp_min: 20, temp_max: 23 }, weather: [{ icon: '02d' }] },
-                ]
-            };
+    it('escolhe o ícone mais frequente, sempre na variante diurna', () => {
+        const list = [slot(1696939200, 20, 20, 20, '10n'), slot(1696942800, 20, 20, 20, '10n'), slot(1696946400, 20, 20, 20, '01d')];
+        expect(buildDailyForecast(list, 0)[0].icon).toBe('10d');
+    });
 
-            (global.fetch as jest.Mock).mockResolvedValue({
-                ok: true,
-                json: async () => mockResponse
-            });
+    it('ignora itens sem condição climática', () => {
+        const broken = { ...LIST[0], weather: [] } as ForecastItem;
+        expect(buildDailyForecast([broken], 0)).toEqual([]);
+    });
+});
 
-            // Note: We need to mock the environment variable locally or ensure it doesn't crash
-            // In a real scenario we'd mock the env module, but for this simple test we assume constants work.
+describe('buildHourlyForecast', () => {
+    it('limita a 8 itens (24 h) e converte a chance de chuva em porcentagem', () => {
+        const many = Array.from({ length: 12 }, (_, i) => slot(1696939200 + i * 10800, 20, 20, 20, '01d', 0.35));
+        const hourly = buildHourlyForecast(many);
+        expect(hourly).toHaveLength(8);
+        expect(hourly[0]).toMatchObject({ pop: 35, temp: 20, description: 'desc 01d' });
+    });
+});
 
-            const result = await fetchForecastData('q=SimCity');
+describe('chamadas à API', () => {
+    it('chama o proxy (e não a OpenWeatherMap): nenhuma chave trafega pelo navegador', async () => {
+        mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ main: {}, weather: [{}], coord: { lat: 0, lon: 0 } }) });
+        await fetchCurrentWeather({ city: 'Recife' });
 
-            expect(result.hourly).toHaveLength(3); // Slices 0-5
-            expect(result.daily).toBeDefined();
-            expect(result.daily.length).toBeGreaterThan(0);
+        const raw = mockFetch.mock.calls[0][0] as string;
+        const url = new URL(raw, 'http://localhost');
+        expect(url.pathname).toBe('/api/proxy');
+        expect(url.searchParams.get('service')).toBe('weather');
+        expect(raw).not.toMatch(/appid|api\.openweathermap/i);
+    });
 
-            // Validate Day 1 Aggregation (Both items above are same day)
-            // Min should be min(18, 24) = 18
-            // Max should be max(22, 26) = 26
-            const day1 = result.daily[0];
-            expect(day1.minTemp).toBe(18);
-            expect(day1.maxTemp).toBe(26);
-
-            // Validate Day 2
-            // Min 20, Max 23
-            const day2 = result.daily[1];
-            expect(day2.minTemp).toBe(20);
-            expect(day2.maxTemp).toBe(23);
+    it('codifica o nome da cidade na URL (nada de concatenar texto do usuário)', async () => {
+        mockFetch.mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: async () => ({ main: {}, weather: [{}], coord: { lat: 0, lon: 0 } }),
         });
+        await fetchCurrentWeather({ city: 'São Paulo&service=image#x' });
+
+        const url = new URL(mockFetch.mock.calls[0][0] as string, 'http://localhost');
+        expect(url.searchParams.get('q')).toBe('São Paulo&service=image#x');
+        // O texto digitado não consegue trocar o serviço chamado.
+        expect(url.searchParams.getAll('service')).toEqual(['weather']);
+    });
+
+    it('arredonda as coordenadas enviadas (não manda a posição exata do usuário)', async () => {
+        mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ list: [] }) });
+        await fetchForecastData({ lat: -3.7319123456, lon: -38.5267123456 });
+
+        const url = new URL(mockFetch.mock.calls[0][0] as string, 'http://localhost');
+        expect(url.searchParams.get('service')).toBe('forecast');
+        expect(url.searchParams.get('lat')).toBe('-3.732');
+        expect(url.searchParams.get('lon')).toBe('-38.527');
+    });
+
+    it('rejeita respostas fora do formato esperado', async () => {
+        mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ cod: 200 }) });
+        await expect(fetchCurrentWeather({ city: 'X' })).rejects.toMatchObject({ kind: 'bad_response' });
+    });
+
+    it('usa o fuso da cidade informado pela previsão ao agrupar os dias', async () => {
+        mockFetch.mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: async () => ({ list: [slot(1696975200, 20, 19, 21, '01n')], city: { timezone: 9 * 3600 } }),
+        });
+        const { daily, hourly } = await fetchForecastData({ city: 'Tokyo' });
+        expect(daily[0].dateKey).toBe('2023-10-11');
+        expect(hourly).toHaveLength(1);
+    });
+});
+
+describe('fetchPlaceName', () => {
+    it('devolve o município (e não a estação mais próxima)', async () => {
+        mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ name: 'Meruoca', state: 'Ceará' }) });
+        await expect(fetchPlaceName(-3.5386, -40.4547)).resolves.toBe('Meruoca');
+
+        const url = new URL(mockFetch.mock.calls[0][0] as string, 'http://localhost');
+        expect(url.searchParams.get('service')).toBe('geocode');
+    });
+
+    it('retorna null se a chamada falhar ou vier vazia', async () => {
+        mockFetch.mockRejectedValueOnce(new Error('rede'));
+        await expect(fetchPlaceName(1, 2)).resolves.toBeNull();
+        mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
+        await expect(fetchPlaceName(1, 2)).resolves.toBeNull();
     });
 });

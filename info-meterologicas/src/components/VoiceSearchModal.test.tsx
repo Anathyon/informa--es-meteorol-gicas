@@ -1,6 +1,5 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import VoiceSearchModal from './VoiceSearchModal';
-import '@testing-library/jest-dom';
 
 describe('VoiceSearchModal', () => {
     const defaultProps = {
@@ -12,29 +11,29 @@ describe('VoiceSearchModal', () => {
         onRetry: jest.fn(),
     };
 
-    it('should render the modal with "Ouvindo..." when isListening is true', () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    it('mostra "Ouvindo..." e a orientação enquanto escuta', () => {
         render(<VoiceSearchModal {...defaultProps} />);
         expect(screen.getByText('Ouvindo...')).toBeInTheDocument();
-        expect(screen.getByText(/Fale o nome da cidade/)).toBeInTheDocument();
+        expect(screen.getByText(/Fale o local que deseja pesquisar/)).toBeInTheDocument();
     });
 
-    it('should show the transcript when provided', () => {
+    it('mostra o que foi ouvido', () => {
         render(<VoiceSearchModal {...defaultProps} transcript="São Paulo" />);
         expect(screen.getByText('"São Paulo"')).toBeInTheDocument();
     });
 
-    it('should show error message when error is provided', () => {
-        render(<VoiceSearchModal {...defaultProps} error="Permissão negada" />);
-        expect(screen.getByText('Permissão negada')).toBeInTheDocument();
+    it('mostra o erro e oferece tentar novamente', () => {
+        render(<VoiceSearchModal {...defaultProps} isListening={false} error="Permissão negada" />);
+        expect(screen.getByRole('alert')).toHaveTextContent('Permissão negada');
+        fireEvent.click(screen.getByRole('button', { name: /Tentar novamente/ }));
+        expect(defaultProps.onRetry).toHaveBeenCalled();
     });
 
-    it('should call onHide when Cancelar button is clicked', () => {
-        const onHideMock = jest.fn();
-        render(<VoiceSearchModal {...defaultProps} onHide={onHideMock} />);
-        
-        const cancelButton = screen.getByText('Cancelar');
-        fireEvent.click(cancelButton);
-        
-        expect(onHideMock).toHaveBeenCalled();
+    it('chama onHide ao cancelar', () => {
+        render(<VoiceSearchModal {...defaultProps} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+        expect(defaultProps.onHide).toHaveBeenCalled();
     });
 });

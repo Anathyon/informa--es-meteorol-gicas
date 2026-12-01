@@ -1,119 +1,91 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Modal, Button, ListGroup } from 'react-bootstrap';
+import React, { useState } from 'react';
+import { Button, Modal } from 'react-bootstrap';
+import { BsClipboard, BsGeoAlt, BsTrash } from 'react-icons/bs';
+import type { HistoryEntry } from '../types';
 
 interface HistoryModalProps {
     show: boolean;
     handleClose: () => void;
-    history: string[];
+    history: HistoryEntry[];
     onClearHistory: () => void;
-    onSelectCity: (city: string) => void;
-    onRemoveSelected: (city: string) => void;
+    /** Um toque/clique no item abre o local (antes exigia duplo clique, impossível no celular). */
+    onSelect: (entry: HistoryEntry) => void;
+    onRemove: (entry: HistoryEntry) => void;
 }
 
-const HistoryModal: React.FC<HistoryModalProps> = ({ show, handleClose, history, onClearHistory, onSelectCity, onRemoveSelected }) => {
-    const [selectedItem, setSelectedItem] = useState<string | null>(null);
+const keyOf = (entry: HistoryEntry): string => `${entry.name}|${entry.country ?? ''}`;
 
-    useEffect(() => {
-        if (!show) {
-            setSelectedItem(null);
-        }
-    }, [show]);
+const HistoryModal: React.FC<HistoryModalProps> = ({
+    show,
+    handleClose,
+    history,
+    onClearHistory,
+    onSelect,
+    onRemove,
+}) => {
+    const [copied, setCopied] = useState<string | null>(null);
 
-    const handleItemClick = (city: string) => {
-        setSelectedItem(city);
-    };
-
-    const handleRemoveSelected = () => {
-        if (selectedItem) {
-            onRemoveSelected(selectedItem);
-            setSelectedItem(null);
-        }
-    };
-
-    const handleCopySelected = () => {
-        if (selectedItem) {
-            navigator.clipboard.writeText(selectedItem)
-                .then(() => alert(`'${selectedItem}' copiado para a área de transferência!`))
-                .catch(err => console.error('Erro ao copiar: ', err));
+    const handleCopy = async (entry: HistoryEntry) => {
+        try {
+            await navigator.clipboard.writeText(entry.name);
+            setCopied(entry.name);
+            setTimeout(() => setCopied(null), 2000);
+        } catch {
+            setCopied(null);
         }
     };
-    
-    const handleNavigation = (e: React.KeyboardEvent | React.WheelEvent) => {
-        if (!history.length) return;
-
-        const currentIndex = selectedItem ? history.indexOf(selectedItem) : -1;
-        let nextIndex = currentIndex;
-
-        if ('key' in e) {
-            e.preventDefault();
-            if (e.key === 'ArrowDown') {
-                nextIndex = (currentIndex + 1) % history.length;
-            } else if (e.key === 'ArrowUp') {
-                nextIndex = (currentIndex - 1 + history.length) % history.length;
-            }
-        } else if ('deltaY' in e) {
-            if (e.deltaY > 0) {
-                nextIndex = (currentIndex + 1) % history.length;
-            } else {
-                nextIndex = (currentIndex - 1 + history.length) % history.length;
-            }
-        }
-        
-        if (nextIndex !== currentIndex) {
-            setSelectedItem(history[nextIndex]);
-        }
-    };
-    
-    const handleEscapeKey = useCallback((e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
-            handleClose();
-        }
-    }, [handleClose]);
-
-    useEffect(() => {
-        if (show) {
-            window.addEventListener('keydown', handleEscapeKey);
-        } else {
-            window.removeEventListener('keydown', handleEscapeKey);
-        }
-        return () => window.removeEventListener('keydown', handleEscapeKey);
-    }, [show, handleEscapeKey]);
 
     return (
-        <Modal show={show} onHide={handleClose} centered>
-            <Modal.Header closeButton className="modal-header-custom">
-                <Modal.Title>Histórico de Locais</Modal.Title>
+        <Modal show={show} onHide={handleClose} centered contentClassName="glass-modal" aria-labelledby="history-title">
+            <Modal.Header closeButton>
+                <Modal.Title id="history-title">Histórico de locais</Modal.Title>
             </Modal.Header>
-            <Modal.Body
-                onKeyDown={handleNavigation as React.KeyboardEventHandler}
-                onWheel={handleNavigation as React.WheelEventHandler}
-                tabIndex={0}
-                className="modal-body-custom"
-            >
-                <ListGroup>
-                    {history.map((city, index) => (
-                        <ListGroup.Item
-                            key={index}
-                            action
-                            onClick={() => handleItemClick(city)}
-                            onDoubleClick={() => onSelectCity(city)}
-                            active={city === selectedItem}
-                            className="history-list-item"
-                        >
-                            {city}
-                        </ListGroup.Item>
-                    ))}
-                </ListGroup>
+
+            <Modal.Body>
+                {history.length === 0 ? (
+                    <p className="panel__empty">Nenhuma busca ainda. Os locais que você pesquisar aparecerão aqui.</p>
+                ) : (
+                    <ul className="history-list">
+                        {history.map((entry) => (
+                            <li key={keyOf(entry)} className="history-item">
+                                <button type="button" className="history-item__main" onClick={() => onSelect(entry)}>
+                                    <BsGeoAlt aria-hidden="true" />
+                                    <span className="history-item__name">{entry.name}</span>
+                                    {entry.country && <small>{entry.country}</small>}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="icon-btn"
+                                    onClick={() => void handleCopy(entry)}
+                                    aria-label={`Copiar ${entry.name}`}
+                                    title="Copiar nome"
+                                >
+                                    <BsClipboard aria-hidden="true" />
+                                </button>
+                                <button
+                                    type="button"
+                                    className="icon-btn icon-btn--danger"
+                                    onClick={() => onRemove(entry)}
+                                    aria-label={`Remover ${entry.name} do histórico`}
+                                    title="Remover"
+                                >
+                                    <BsTrash aria-hidden="true" />
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                <p className="history-feedback" role="status" aria-live="polite">
+                    {copied ? `"${copied}" copiado!` : ''}
+                </p>
             </Modal.Body>
-            <Modal.Footer className="modal-footer-custom justify-content-center">
-                <Button variant="danger" onClick={onClearHistory}>
-                    Limpar Tudo
+
+            <Modal.Footer>
+                <Button variant="danger" onClick={onClearHistory} disabled={history.length === 0}>
+                    Limpar tudo
                 </Button>
-                <Button variant="secondary" onClick={handleRemoveSelected} disabled={!selectedItem}>
-                    Remover Selecionado
-                </Button>
-                <Button variant="primary" onClick={handleCopySelected} disabled={!selectedItem}>
-                    Copiar Selecionado
+                <Button variant="secondary" onClick={handleClose}>
+                    Fechar
                 </Button>
             </Modal.Footer>
         </Modal>

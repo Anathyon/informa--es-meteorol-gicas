@@ -7,9 +7,8 @@ export default {
         }]
     },
     moduleNameMapper: {
-        '\\.(gif|ttf|eot|svg|png)$': '<rootDir>/test/__mocks__/fileMock.js',
+        '\\.(gif|ttf|eot|svg|png|jpg|jpeg|webp|woff|woff2)$': '<rootDir>/test/__mocks__/fileMock.js',
         '\\.(css|less|sass|scss)$': 'identity-obj-proxy',
-        '^.*/env(\\.ts)?$': '<rootDir>/test/__mocks__/env.ts',
     },
     setupFilesAfterEnv: ['<rootDir>/test/setup.ts'],
 }

@@ -1,74 +1,105 @@
-import { useState, useEffect } from 'react';
-import { FiDownload, FiX } from 'react-icons/fi';
-import '../styles/pwa-notification.css';
+import { useEffect, useState } from 'react';
+import { BsArrowRepeat, BsDownload, BsXLg } from 'react-icons/bs';
+import { UPDATE_AVAILABLE_EVENT, applyServiceWorkerUpdate } from '../pwa/registerServiceWorker';
 
 interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-export const PWANotification = () => {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [showNotification, setShowNotification] = useState(false);
+const DISMISSED_KEY = 'pwa-install-dismissed-at';
+/** Depois de dispensado, o convite de instalação só volta após este tempo. */
+const DISMISS_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 
-  useEffect(() => {
-    const handler = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-      
-      // Verificar se já foi instalado ou se o usuário já fechou a notificação
-      const hasClosedNotification = localStorage.getItem('pwa-notification-closed');
-      if (!hasClosedNotification) {
-        setShowNotification(true);
-        
-        // Auto-fechar após 3 segundos
-        setTimeout(() => {
-          setShowNotification(false);
-        }, 3000);
-      }
+const wasRecentlyDismissed = (): boolean => {
+    try {
+        const stored = Number(localStorage.getItem(DISMISSED_KEY));
+        return Number.isFinite(stored) && stored > 0 && Date.now() - stored < DISMISS_DURATION_MS;
+    } catch {
+        return false;
+    }
+};
+
+const rememberDismissal = (): void => {
+    try {
+        localStorage.setItem(DISMISSED_KEY, String(Date.now()));
+    } catch {
+        /* armazenamento indisponível: o convite pode reaparecer, sem prejuízo */
+    }
+};
+
+/**
+ * Avisos do PWA: convite para instalar o app e aviso de nova versão disponível.
+ * O aviso de atualização tem prioridade e nenhum dos dois some sozinho.
+ */
+export const PWANotification = () => {
+    const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+    const [update, setUpdate] = useState<ServiceWorkerRegistration | null>(null);
+
+    useEffect(() => {
+        const onBeforeInstall = (event: Event) => {
+            event.preventDefault();
+            if (!wasRecentlyDismissed()) setInstallPrompt(event as BeforeInstallPromptEvent);
+        };
+        const onInstalled = () => setInstallPrompt(null);
+        const onUpdate = (event: Event) => setUpdate((event as CustomEvent<ServiceWorkerRegistration>).detail);
+
+        window.addEventListener('beforeinstallprompt', onBeforeInstall);
+        window.addEventListener('appinstalled', onInstalled);
+        window.addEventListener(UPDATE_AVAILABLE_EVENT, onUpdate);
+        return () => {
+            window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+            window.removeEventListener('appinstalled', onInstalled);
+            window.removeEventListener(UPDATE_AVAILABLE_EVENT, onUpdate);
+        };
+    }, []);
+
+    const handleInstall = async () => {
+        if (!installPrompt) return;
+        await installPrompt.prompt();
+        await installPrompt.userChoice;
+        // O navegador só permite usar o evento uma vez.
+        setInstallPrompt(null);
     };
 
-    window.addEventListener('beforeinstallprompt', handler);
+    const handleDismissInstall = () => {
+        rememberDismissal();
+        setInstallPrompt(null);
+    };
 
-    return () => window.removeEventListener('beforeinstallprompt', handler);
-  }, []);
-
-  const handleInstall = async () => {
-    if (!deferredPrompt) return;
-
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-
-    if (outcome === 'accepted') {
-      setDeferredPrompt(null);
+    if (update) {
+        return (
+            <div className="toast-card" role="status">
+                <span className="toast-card__icon"><BsArrowRepeat size={22} aria-hidden="true" /></span>
+                <div className="toast-card__content">
+                    <h2>Nova versão disponível</h2>
+                    <p>Atualize para receber as últimas melhorias.</p>
+                </div>
+                <button type="button" className="toast-card__btn" onClick={() => applyServiceWorkerUpdate(update)}>
+                    Atualizar
+                </button>
+                <button type="button" className="icon-btn" onClick={() => setUpdate(null)} aria-label="Dispensar aviso de atualização">
+                    <BsXLg aria-hidden="true" />
+                </button>
+            </div>
+        );
     }
-    
-    setShowNotification(false);
-    localStorage.setItem('pwa-notification-closed', 'true');
-  };
 
-  const handleClose = () => {
-    setShowNotification(false);
-    localStorage.setItem('pwa-notification-closed', 'true');
-  };
+    if (!installPrompt) return null;
 
-  if (!showNotification || !deferredPrompt) return null;
-
-  return (
-    <div className="pwa-notification">
-      <div className="pwa-notification-icon">
-        <FiDownload size={24} />
-      </div>
-      <div className="pwa-notification-content">
-        <h4>Instale o App</h4>
-        <p>Acesse offline e tenha uma experiência melhor!</p>
-      </div>
-      <button className="pwa-notification-btn" onClick={handleInstall}>
-        Instalar
-      </button>
-      <button className="pwa-notification-close" onClick={handleClose}>
-        <FiX size={20} />
-      </button>
-    </div>
-  );
+    return (
+        <div className="toast-card" role="dialog" aria-label="Instalar o aplicativo">
+            <span className="toast-card__icon"><BsDownload size={22} aria-hidden="true" /></span>
+            <div className="toast-card__content">
+                <h2>Instale o app</h2>
+                <p>Acesso rápido e dados salvos para usar offline.</p>
+            </div>
+            <button type="button" className="toast-card__btn" onClick={() => void handleInstall()}>
+                Instalar
+            </button>
+            <button type="button" className="icon-btn" onClick={handleDismissInstall} aria-label="Agora não">
+                <BsXLg aria-hidden="true" />
+            </button>
+        </div>
+    );
 };

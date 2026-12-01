@@ -10,8 +10,8 @@ O projeto combina **dados confiáveis**, **temas dinâmicos** e **design respons
 ## 📌 Funcionalidades
 
 - ✅ **Clima Atual** com informações detalhadas  
-- ✅ **Previsão horária e para 7 dias**  
-- ✅ **Geolocalização automática** para detectar a cidade atual  
+- ✅ **Previsão das próximas 24 h e de 5 dias** (limite do plano gratuito da OpenWeatherMap)  
+- ✅ **Geolocalização inteligente** com várias camadas de reserva (veja [Como a localização funciona](#-como-a-localização-funciona))  
 - ✅ **Pesquisa dinâmica** de qualquer cidade do mundo  
 - ✅ **Pesquisa por Voz** integrada para maior acessibilidade
 - ✅ **Temas visuais dinâmicos** (manhã, tarde, noite)  
@@ -26,6 +26,8 @@ O projeto combina **dados confiáveis**, **temas dinâmicos** e **design respons
 - ✅ **Sincronização de Fuso Horário**: Relógio sempre atualizado com a hora local da cidade pesquisada
 - ✅ **Qualidade do ar** com índice AQI e poluentes  
 - ✅ **Validação de entrada** com mensagens de erro claras  
+- ✅ **Funciona offline (PWA)**: reabre com os últimos dados salvos e avisa quando há nova versão  
+- ✅ **Acessível**: navegação por teclado, leitores de tela, contraste AA e respeito a "reduzir movimento"  
 - ✅ **Design responsivo** (mobile, tablet e desktop)  
 
 ---
@@ -47,7 +49,7 @@ O projeto combina **dados confiáveis**, **temas dinâmicos** e **design respons
 
 ---
 
-## �️ Layout Responsivo
+## 📱 Layout Responsivo
 
 > 💻 Desktop | 📱 Mobile
 
@@ -88,23 +90,71 @@ cd info-meterologicas
 # Instale as dependências
 npm install
 
-# Configure as chaves da API (arquivo .env)
-VITE_OPENWEATHERMAP_API_KEY=sua_chave_aqui
-VITE_UNSPLASH_API_KEY=sua_chave_aqui
+# Configure as chaves da API (veja .env.example)
+cp .env.example .env   # e preencha OPENWEATHERMAP_API_KEY e UNSPLASH_API_KEY
+
+# Confira se o .env está certo (não imprime as chaves)
+npm run check:env
 
 # Execute em modo de desenvolvimento
 npm run dev
 ```
 
-Acesse em: `http://localhost:5173`
+Acesse em: `http://localhost:5173`  
+> No `npm run dev`, o mesmo código do proxy roda dentro do servidor do Vite, lendo o `.env`.
+
+### Deploy na Vercel
+
+1. Em **Settings → Environment Variables**, crie `OPENWEATHERMAP_API_KEY` e `UNSPLASH_API_KEY` (sem `VITE_`).
+2. **Apague** as antigas `VITE_OPENWEATHERMAP_API_KEY` e `VITE_UNSPLASH_API_KEY`.
+3. Gere chaves novas nos painéis dos serviços (as antigas ficaram expostas) e faça um novo deploy.
 
 ---
 
-## 🔒 Segurança
+## 📍 Como a localização funciona
 
-- Uso de **variáveis de ambiente** para armazenar as chaves de API  
-- Nenhum dado sensível é armazenado no cliente  
-- Geolocalização apenas com **consentimento do usuário**  
+Ao abrir o app, a posição do usuário é procurada nesta ordem (para no primeiro que funcionar):
+
+1. **GPS/Wi-Fi do navegador** — precisão baixa (basta para o clima), aceitando posição recente em cache.
+2. **Localização aproximada pelo IP** — só se o GPS *falhar* (indisponível ou tempo esgotado, comum em desktops). **Nunca** é usada se o usuário negou a permissão. Desative em [`src/services/ipLocation.ts`](src/services/ipLocation.ts) (`ENABLE_IP_FALLBACK`).
+3. **Última posição conhecida** (arredondada, ~1 km, guardada no navegador).
+4. **Cidade de referência do fuso horário** do dispositivo (sem rede).
+5. **Cidade padrão** (São Paulo).
+
+Quando o local não veio do GPS, o app avisa e oferece **"Usar minha localização"**. Se o usuário liberar a permissão com o app aberto, a localização é atualizada sozinha.
+
+## 🔒 Segurança e privacidade
+
+- **As chaves de API nunca chegam ao navegador.** Todas as chamadas à OpenWeatherMap e ao Unsplash (inclusive os tiles do mapa) passam por um proxy serverless ([`api/proxy.ts`](api/proxy.ts)), que guarda as chaves em variáveis de ambiente do servidor — **sem** o prefixo `VITE_`, que embutiria a chave no JavaScript público.
+- O proxy usa *allowlist* (só serviços, camadas e parâmetros previstos), valida cada entrada, aceita apenas chamadas do próprio site, não expõe erros do serviço externo e responde com cache na borda (também reduz o consumo da cota das APIs).
+- Como o proxy é público, ainda vale configurar **limite de requisições** (Vercel → Firewall → Rate Limiting) e, nos painéis da OpenWeatherMap/Unsplash, alertas de uso.
+- Dados guardados no navegador (`localStorage`): preferências, histórico de buscas, último clima exibido e a última posição **arredondada** — nenhum dado é enviado a servidores próprios.
+- A geolocalização só é usada com **consentimento do usuário**; coordenadas enviadas às APIs são arredondadas (~110 m).
+- Texto digitado é validado e **codificado** antes de entrar nas URLs.
+- Cabeçalhos de segurança em [`vercel.json`](vercel.json) (e `.htaccess` para hospedagem Apache).
+
+## 🧱 Arquitetura
+
+```
+api/
+└── proxy.ts     # proxy serverless: chaves de API só no servidor
+src/
+├── services/    # http (timeout/cancelamento/retry), weatherApi, imageApi, geolocation, ipLocation, locationResolver
+├── store/       # Zustand: dados, histórico e persistência validada (com migração de versões)
+├── hooks/       # useDateTime, useVisualTheme, useAutoRefresh, useVoiceSearch, ...
+├── utils/       # funções puras e testadas: fuso horário, fase da lua, qualidade do ar, busca
+├── components/  # interface (gráfico e mapa carregam sob demanda)
+└── pwa/         # registro do service worker e aviso de nova versão
+```
+
+## 🧪 Testes e qualidade
+
+```bash
+npm test            # testes (Jest + Testing Library)
+npm run lint        # ESLint
+npm run typecheck   # TypeScript
+npm run build       # build de produção
+```
 
 ---
 

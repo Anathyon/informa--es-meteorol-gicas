@@ -1,14 +1,23 @@
 <!doctype html>
-<html lang="pt-br">
+<html lang="pt-BR" data-bs-theme="dark">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Informações Meteorológicas</title>
+    <meta name="description" content="Clima atual, previsão, qualidade do ar, mapa interativo, ciclo solar e fases da lua para qualquer lugar do mundo." />
+    <meta name="theme-color" content="#0a0f24" />
+    <meta name="color-scheme" content="dark" />
+
     <link rel="icon" href="/icon/icon.png" />
+    <link rel="apple-touch-icon" href="/pwa-icon-192.png" />
     <link rel="manifest" href="/manifest.json" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Informações meteorológicas</title>
+
+    <!-- Abre a conexão das fotos antes de serem necessárias (as APIs passam pelo proxy, no mesmo domínio) -->
+    <link rel="preconnect" href="https://images.unsplash.com" crossorigin />
   </head>
   <body>
     <div id="root"></div>
+    <noscript>Este aplicativo precisa de JavaScript para funcionar.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

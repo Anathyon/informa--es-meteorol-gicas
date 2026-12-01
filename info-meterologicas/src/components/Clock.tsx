@@ -1,20 +1,22 @@
 import React from 'react';
 import { useDateTime } from '../hooks/useDateTime';
-import { useWeatherStore } from '../store/weatherStore';
 
-/**
- * Clock Component
- * Displays Hours, Minutes, and Seconds synchronized with the searched city's timezone.
- */
-const Clock: React.FC = () => {
-    const { weatherData } = useWeatherStore();
-    const { hours, minutes, seconds } = useDateTime(weatherData?.timezone);
+interface ClockProps {
+    /** Fuso do local pesquisado, em segundos em relação ao UTC. */
+    timezone?: number;
+}
+
+/** Relógio com horas, minutos e segundos no fuso do local pesquisado. */
+const Clock: React.FC<ClockProps> = ({ timezone }) => {
+    const { hours, minutes, seconds } = useDateTime(timezone);
 
     return (
-        <div className="clock-display">
-            <div className="clock-segment">{hours}</div>
-            <div className="clock-segment">{minutes}</div>
-            <div className="clock-segment">{seconds}</div>
+        <div className="clock" role="timer" aria-label={`Hora local: ${hours}:${minutes}:${seconds}`}>
+            <span className="clock__segment" aria-hidden="true">{hours}</span>
+            <span className="clock__colon" aria-hidden="true">:</span>
+            <span className="clock__segment" aria-hidden="true">{minutes}</span>
+            <span className="clock__colon" aria-hidden="true">:</span>
+            <span className="clock__segment" aria-hidden="true">{seconds}</span>
         </div>
     );
 };
